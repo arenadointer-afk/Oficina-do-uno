@@ -1,0 +1,139 @@
+<!doctype html><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1,user-scalable=no">
+<style>body{margin:0;overflow:hidden;font:15px sans-serif;color:#fff;touch-action:none;user-select:none}
+div,button{position:fixed}button{background:#f2b705;color:#1b1b1b;border:0;border-radius:6px;padding:14px 18px;font-weight:bold}
+#hud{left:10px;top:8px;background:#000a;padding:8px;white-space:pre-line}#msg{bottom:8px;left:30%;right:30%;text-align:center;background:#000a;padding:6px}
+#x{left:50%;top:50%;width:6px;height:6px;margin:-3px;background:#fff;border-radius:3px}
+#joy{left:24px;bottom:24px;width:110px;height:110px;border:2px solid #fff8;border-radius:60px}#use{right:24px;bottom:30px}
+#menu{inset:0;background:#27333a;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:12px}#menu button{position:static;width:300px}</style>
+<div id=hud></div><div id=x></div><div id=joy></div><button id=use>Usar</button><div id=msg></div>
+<div id=menu><h2>Qual carro vamos consertar?</h2></div>
+<script src=three.min.js></script><script src=tex.js></script><script>
+const T=THREE,$=i=>document.getElementById(i);
+const CARS=[['Uno 1.3 bordô, gasolina, 2 portas',0x974647,1],['Gol 1.6 prata, 2 portas',0xaab0b5,1.08],['Chevette 1.6 azul, 2 portas',0x1f4e8c,1.12]];
+const R=new T.WebGLRenderer({antialias:true});R.setSize(innerWidth,innerHeight);document.body.prepend(R.domElement);
+const S=new T.Scene();S.background=new T.Color(0x9fb4c0);
+const C=new T.PerspectiveCamera(70,innerWidth/innerHeight,.1,50);C.rotation.order='YXZ';
+S.add(new T.HemisphereLight(0xffffff,0x555555,1));const L=new T.DirectionalLight(0xffffff,.5);L.position.set(2,5,3);S.add(L);
+function box(w,h,d,c,x,y,z,p=S,n){const m=new T.Mesh(new T.BoxGeometry(w,h,d),new T.MeshLambertMaterial({color:c}));m.position.set(x,y,z);m.userData.n=n;p.add(m);return m}
+box(14,.1,14,0x5d5f61,0,-.05,0);box(14,3,.2,0x8d9294,0,1.5,-7);box(.2,3,14,0x6f7d86,-7,1.5,0);box(.2,3,14,0x6f7d86,7,1.5,0);
+box(2.4,1,.03,0x9aa0a2,-3,1.8,-6.88);for(let j=0;j<9;j++)box(.06,.45-j*.02,.04,0xdde2e4,-4+j*.25,1.85,-6.85);
+for(const y of[.5,1.2,1.9]){box(2,.05,.6,0x44484c,2,y,-6.6);for(const x of[1.4,2,2.6]){const t=new T.Mesh(new T.TorusGeometry(.2,.09,8,20),new T.MeshLambertMaterial({color:0x151515}));t.position.set(x,y+.32,-6.6);S.add(t)}}
+for(const x of[-.75,.75]){box(.55,.03,4.4,0x3a3d40,x,.015,0);box(.06,.035,4.4,0xd9a414,x*1.45,.018,0)}
+box(3,.9,.8,0x7a5230,-4,.45,-6,S,'estoque');box(.9,1,.6,0xb3261e,4,.5,-6,S,'caixa');
+const PARTS={bateria:['Bateria',80,0x222222],vela:['Velas',60,0xeeeeee],filtro:['Filtro de ar',40,0xd9a441],correia:['Correia dentada',90,0x111111],combustivel:['Filtro de combustível',35,0xf1dfbd],radiador:['Radiador',150,0x8899aa],pneu:['Pneu dianteiro',120,0x151515]};
+let car,hood,mesh={},bad={},hand=null,money=200,done=0,open=false,open2=false,play=false,cur,tool;
+function mat(c,o){return new T.MeshPhongMaterial(Object.assign({color:c,shininess:60},o))}
+function pic(k){const t=new T.TextureLoader().load(TX[k]);return new T.MeshLambertMaterial({map:t})}
+function plane(k,w,h,x,y,z,ry,p,n){const m=new T.Mesh(new T.PlaneGeometry(w,h),pic(k));m.position.set(x,y,z);m.rotation.y=ry;m.userData.n=n;p.add(m);return m}
+function bar(a,b,c,t,p){const A=new T.Vector3(...a),B=new T.Vector3(...b),m=box(t,t,A.distanceTo(B),c,0,0,0,p);m.position.copy(A).add(B).multiplyScalar(.5);m.lookAt(p.localToWorld(B.clone()));return m}
+function poly(pts,x,m,p,n){const s=new T.Shape();pts.forEach(([z,y],i)=>i?s.lineTo(-z,y):s.moveTo(-z,y));const g=new T.ExtrudeGeometry(s,{depth:.05,bevelEnabled:false});const o=new T.Mesh(g,m);o.rotation.y=Math.PI/2;o.position.x=x-.025;o.userData.n=n;p.add(o);return o}
+let doors=[],tampa,tOpen=false,sit=false,back;
+function cyl(r,len,m,x,y,z,p,rz=0,rx=0){const o=new T.Mesh(new T.CylinderGeometry(r,r,len,24),m);o.position.set(x,y,z);o.rotation.set(rx,0,rz);p.add(o);return o}
+function hose(pts,r,c,p,rings){const cv=new T.CatmullRomCurve3(pts.map(a=>new T.Vector3(...a)));const o=new T.Mesh(new T.TubeGeometry(cv,32,r,10),mat(c,{shininess:25}));p.add(o);
+for(let j=1;j<=(rings||0);j++){const u=.2+j*.07,t=new T.Mesh(new T.TorusGeometry(r,.012,6,16),mat(c));t.position.copy(cv.getPointAt(u));t.lookAt(p.localToWorld(cv.getPointAt(u).add(cv.getTangentAt(u))));p.add(t)}return o}
+function engine(uno,col){const red=uno?COFRE:col,K=mat(0x1b1b1d,{shininess:35}),g=n=>{const o=new T.Group();car.add(o);return mesh[n]=o};
+for(const s of[-1,1]){box(.08,.34,1.05,red,s*.7,.64,-1.22,car);cyl(.13,.2,mat(red),s*.58,.73,-.95,car);cyl(.09,.03,mat(0x6a6259),s*.58,.845,-.95,car);cyl(.025,.08,mat(0xb5aa95),s*.58,.88,-.95,car)}
+box(1.45,.45,.05,0x3a2a28,0,.7,-.68,car);box(1.45,.07,.09,red,0,.78,-1.76,car);
+box(.46,.3,.14,red,-.02,.83,-.77,car);const gf=mat(0x1f9a55,{transparent:true,opacity:.75});cyl(.06,.32,gf,0,1,-.8,car,1.4);
+box(.62,.24,.34,0x54504a,-.05,.54,-1.22,car);
+box(.54,.1,.22,0x6b4a35,-.14,.71,-1.18,car);if(uno)plane('cabecote',.52,.2,-.14,.762,-1.18,0,car).rotation.x=-Math.PI/2;
+cyl(.035,.05,K,-.32,.79,-1.18,car);cyl(.055,.025,mat(0xd8dde0,{shininess:120}),-.32,.825,-1.18,car);
+const fm=uno?pic('tampaFiltro'):K;cyl(.17,.12,[K,fm,K],.07,.83,-1.3,car);
+for(let j=0;j<8;j++){const a=j*Math.PI/4;box(.012,.125,.05,0x151515,.07+Math.sin(a)*.165,.83,-1.3+Math.cos(a)*.165,car).rotation.y=a}
+hose([[.07,.86,-1.15],[.12,.91,-.99],[.3,.92,-1],[.55,.9,-1.08],[.57,.82,-1.28]],.055,0x202022,car,7);
+const f=g('filtro');cyl(.14,.27,K,.53,.76,-1.38,f,0,0);cyl(.145,.04,mat(0x4a4640),.53,.83,-1.38,f);if(uno){const l=new T.Mesh(new T.CylinderGeometry(.142,.142,.13,24,1,true,Math.PI-.9,1.8),pic('fram'));l.position.set(.53,.73,-1.38);f.add(l)}
+hose([[.53,.9,-1.38],[.42,.9,-1.42],[.39,.8,-1.55],[.45,.68,-1.66]],.038,0x222224,car);
+const b=g('bateria');box(.22,.18,.31,0x18181a,.34,.77,-.9,b);if(uno)plane('bateria',.21,.3,.34,.862,-.9,0,b).rotation.x=-Math.PI/2;cyl(.018,.04,mat(0x999999),.4,.875,-.77,b);
+hose([[.4,.89,-.77],[.5,.86,-.85],[.55,.7,-1]],.012,0xc01515,car);
+const v=g('vela');cyl(.06,.09,K,-.02,.77,-1.01,v);for(let j=0;j<4;j++)hose([[-.05+j*.025,.82,-1.01],[-.3+j*.11,.9,-1.05],[-.3+j*.11,.74,-1.12]],.011,0x26262a,v);
+const c=g('combustivel');cyl(.042,.13,mat(0xf1dfbd),.27,.86,-1.26,c,0,1.2);hose([[.27,.87,-1.2],[.24,.9,-1.08],[.1,.85,-1.05]],.011,0xd8c23a,car);hose([[.27,.84,-1.33],[.24,.79,-1.46],[.1,.74,-1.45]],.011,0xd8c23a,car);
+const k=g('correia');for(const[y,z,r]of[[.56,-1.22,.11],[.74,-1.2,.07]]){cyl(r,.05,mat(0x777777),.32,y,z,k,Math.PI/2);const t=new T.Mesh(new T.TorusGeometry(r,.018,8,24),mat(0x0c0c0c));t.rotation.y=Math.PI/2;t.position.set(.32,y,z);k.add(t)}
+const r=g('radiador');box(.62,.3,.06,0x2c2c2e,-.24,.63,-1.68,r);box(.64,.04,.1,0x3a3a3c,-.24,.8,-1.67,r);
+hose([[-.43,.72,-1.2],[-.55,.82,-1.28],[-.58,.8,-1.55],[-.5,.77,-1.66]],.033,0x1a1a1a,car);
+box(.16,.09,.1,0x9b9488,-.42,.71,-1.2,car);
+box(.2,.24,.16,0xe8eef0,-.43,.88,-.84,car);cyl(.035,.09,K,-.43,.86,-.93,car);
+cyl(.11,.09,K,-.42,.8,-1.02,car,0,Math.PI/2);box(.09,.08,.14,0xd9dfd0,-.42,.83,-1.11,car);cyl(.035,.03,K,-.42,.885,-1.11,car);
+cyl(.06,.09,mat(0xe8e4cc),-.62,.76,-1.6,car);cyl(.045,.04,mat(0xf2c400),-.62,.825,-1.6,car);
+for(const x of[.5,.62])cyl(.065,.05,K,x,.7,-1.66,car,0,Math.PI/2);
+hose([[.38,.86,-.77],[.1,.82,-.86],[-.3,.85,-.9],[-.6,.82,-1.1]],.006,0xc01515,car);hose([[.6,.8,-.8],[.64,.82,-1.2],[.6,.75,-1.6]],.006,0x1f9a55,car);
+for(const n in PARTS)if(n!='pneu')mesh[n].traverse(o=>{o.userData.n=n;if(o.material)[].concat(o.material).forEach(m=>m.userData.c=m.color.getHex())})}
+const COFRE=0xab3f48;
+function mats(n){const a=[];mesh[n].traverse(o=>o.material&&a.push(...[].concat(o.material)));return a}
+function build(i){const[,col,k]=CARS[i],uno=!i;car=new T.Group();S.add(car);car.scale.z=k;
+const P=mat(col),K=0x161616,G=mat(0x9fc4d6,{transparent:true,opacity:.25,depthWrite:false,side:2});
+const glass=(x,p,q=car)=>{const o=poly(p,x,G,q);o.scale.z=.2;o.position.x=x;o.userData.g=1};
+box(1.5,.1,3.3,K,0,.34,0,car);
+for(const s of[-1,1]){const x=s*.76;
+poly([[-1.82,.45],[-1.51,.45],[-1.45,.66],[-1.18,.76],[-.91,.66],[-.85,.42],[-.7,.42],[-.7,.96],[-1.8,.84]],x,P,car);
+poly([[.5,.42],[.85,.42],[.91,.66],[1.18,.76],[1.45,.66],[1.51,.45],[1.8,.45],[1.8,1],[.5,.97]],x,P,car);
+box(.05,.1,1.2,col,x,.38,-.1,car);
+glass(x,[[.54,.99],[1.55,1.02],[1.45,1.4],[.54,1.42]]);
+bar([x,.96,-.7],[s*.68,1.43,-.22],K,.06,car);bar([x,.97,.52],[s*.7,1.43,.52],K,.06,car);bar([x,1,1.72],[s*.7,1.43,1.42],col,.14,car);
+bar([s*.7,1.47,-.22],[s*.7,1.47,1.42],K,.035,car);
+const d=new T.Group();d.position.set(x,0,-.7);car.add(d);doors.push(d);
+poly([[0,.42],[1.2,.42],[1.2,.97],[0,.96]],0,P,d,'porta');glass(0,[[.06,.99],[1.18,1],[1.18,1.41],[.5,1.41]],d);
+box(.02,.04,1.18,K,s*.035,.66,.6,d);box(.03,.05,.16,K,s*.04,.86,1.02,d,'porta');
+const f=new T.Mesh(new T.CircleGeometry(.022,12),mat(0xdddddd));f.position.set(s*.045,.79,1.06);f.rotation.y=s*Math.PI/2;d.add(f);
+box(.2,.12,.09,K,s*.14,1.03,.08,d);
+plane('pisca',.1,.07,s*.792,.82,-.86,s*Math.PI/2,car);
+for(const z of[-1.18,1.18]){const t=new T.Mesh(new T.TorusGeometry(.24,.085,10,24),mat(K,{shininess:5}));t.rotation.y=Math.PI/2;t.position.set(s*.72,.32,z);car.add(t);
+const rim=uno?pic('roda'):mat(0x999999),w=new T.Mesh(new T.CylinderGeometry(.22,.22,.18,24),[mat(K),rim,rim]);w.rotation.z=Math.PI/2;w.position.set(s*.73,.32,z);car.add(w);
+if(s<0&&z<0){mesh.pneu=w;w.userData.n=t.userData.n='pneu';w.material.forEach(m=>m.userData.c=m.color.getHex())}}}
+bar([-.68,1.43,-.22],[.68,1.43,-.22],K,.06,car);box(1.42,.07,1.68,col,0,1.46,.6,car);
+const ws=box(1.4,.66,.01,0xffffff,0,1.2,-.46,car);ws.material=G;ws.rotation.x=.8;ws.userData.g=1;
+for(const x of[-.45,.15]){bar([x,.99,-.72],[x+.42,1.07,-.62],K,.02,car)}
+box(1.5,.05,.18,col,0,.96,-.66,car);
+box(1.5,.38,.05,K,0,.62,-1.81,car);box(1.6,.22,.14,K,0,.5,-1.84,car);box(1.6,.22,.14,K,0,.5,1.84,car);
+if(uno){plane('frente',1.52,.23,0,.73,-1.842,Math.PI,car);plane('placa',.44,.12,0,.5,-1.915,Math.PI,car);plane('tanque',.17,.17,.792,.82,1.4,Math.PI/2,car)}
+else for(const x of[-.55,.55])box(.35,.14,.03,0xfff6c0,x,.73,-1.84,car);
+tampa=new T.Group();tampa.position.set(0,1.45,1.44);car.add(tampa);
+box(1.5,.44,.05,col,0,-.66,.36,tampa,'tampa');const vg=box(1.3,.5,.01,0xffffff,0,-.23,.19,tampa);vg.material=G;vg.rotation.x=-.69;vg.userData.g=1;
+for(const s of[-1,1]){bar([s*.69,0,0],[s*.72,-.46,.37],col,.09,tampa);if(uno)plane('lanterna',.27,.28,s*.6,.76,1.832,0,car);else box(.25,.2,.03,0xcc1111,s*.6,.8,1.82,car)}
+if(uno)plane('placa',.44,.12,0,-.68,.39,0,tampa);box(.5,.16,.3,0xd9b514,.2,.75,1.45,car);box(1.4,.06,.6,K,0,.6,1.45,car);
+for(const x of[-.37,.37]){box(.52,.16,.5,0x2b2b2e,x,.55,.25,car,'banco');box(.52,.62,.13,0x35363a,x,.9,.54,car,'banco');box(.24,.17,.1,K,x,1.29,.56,car)}
+box(1.35,.55,.16,0x2b2b2e,0,.82,1.03,car);
+box(1.46,.22,.3,0x34363a,0,.9,-.48,car);box(.5,.2,.1,K,-.37,1.04,-.4,car);
+if(uno)plane('painel',.42,.2,-.37,1.05,-.345,0,car);
+for(const x of[-.63,-.11])box(.09,.14,.08,K,x,1.02,-.32,car);box(.3,.2,.06,K,.02,.78,-.32,car);
+const v=new T.Group();v.position.set(-.37,.93,-.14);v.rotation.x=-.35;car.add(v);
+const aro=new T.Mesh(new T.TorusGeometry(.18,.026,10,28),mat(K));aro.userData.n='volante';v.add(aro);
+box(.34,.035,.02,0x222222,0,0,0,v,'volante');box(.035,.17,.02,0x222222,0,-.085,0,v,'volante');box(.11,.09,.05,K,0,0,.01,v,'volante');
+bar([0,.4,-.05],[0,.62,.02],K,.03,car);box(.07,.08,.07,0xb51218,0,.65,.02,car);bar([.02,.42,.35],[.02,.56,.18],K,.04,car);
+hood=new T.Group();hood.position.set(0,.98,-.75);car.add(hood);
+const hm=box(1.52,.045,1.1,col,0,-.07,-.54,hood,'capo');hm.material=P;hm.rotation.x=-.115;
+for(let j=-9;j<=9;j++)box(.018,.004,.1,K,j*.032,.023,.3,hm,'capo');
+engine(uno,col);newJob();C.position.set(-2.6,1.65,-2.4);yaw=-2.3;pitch=-.35;play=true;$('menu').remove();hud()}
+function newJob(){bad={};const k=Object.keys(PARTS).sort(()=>Math.random()-.5).slice(0,2+(done>1));k.forEach(n=>bad[n]=1);say('Serviço novo: abra o capô, ache as peças com defeito (olhe e toque em Usar).')}
+function say(t){$('msg').textContent=t}
+function hud(){$('hud').textContent=`R$ ${money}   Serviços: ${done}\nNa mão: ${hand?PARTS[hand][0]+' nova':'nada'}`}
+const checked={};
+function act(){const n=cur;if(!n)return say('Chegue mais perto e mire em algo.');
+if(sit&&n!='volante'){sit=false;C.position.copy(back);return say('Você saiu do carro.')}
+if(n=='porta'){open2=!open2;return say(open2?'Portas abertas.':'Portas fechadas.')}
+if(n=='tampa'){tOpen=!tOpen;return}
+if(n=='banco'){back=C.position.clone();sit=true;yaw=0;pitch=-.3;return say('Sentado. Mire no volante para dar partida; mire fora dele e toque em Usar para sair.')}
+if(n=='capo'){open=!open;return say(open?'Capô aberto.':'Capô fechado.')}
+if(n=='volante'){const f=Object.keys(bad);if(f.length){const s={bateria:'o painel está fraco',vela:'o motor falha',filtro:'o motor engasga',correia:'o motor gira solto',radiador:'a temperatura sobe',combustivel:'falta combustível na aceleração',pneu:'o volante puxa'};return say('Teste: '+f.map(a=>s[a]).join(', ')+'.')}
+const pay=350;money+=pay;done++;say('Ligou redondo! Cliente pagou R$ '+pay);hud();return setTimeout(newJob,2500)}
+if(n=='estoque'){const f=Object.keys(bad).filter(a=>bad[a]==2);if(hand)return say('Instale primeiro a peça da mão.');if(!f.length)return say('Retire a peça defeituosa antes de comprar.');
+const p=f[0];if(money<PARTS[p][1])return say('Sem dinheiro. Use o caixa para pegar um adiantamento.');money-=PARTS[p][1];hand=p;hud();return say('Comprou: '+PARTS[p][0])}
+if(n=='caixa'){if(money<150){money+=200;hud();return say('Adiantamento de R$ 200.')}return say('Caixa em dia.')}
+const nm=PARTS[n][0];
+if(bad[n]==2){if(hand!=n)return say(nm+': pegue a nova no balcão marrom.');delete bad[n];hand=null;mesh[n].visible=true;mats(n).forEach(m=>{m.color.set(m.userData.c);m.opacity=1});hud();return say(nm+' instalado(a). Teste no volante, sentado no banco.')}
+if(bad[n]){bad[n]=2;mats(n).forEach(m=>{m.color.set(0xff5500);m.transparent=true;m.opacity=.35});return say(nm+' com defeito, retirada. Compre outra no balcão.')}
+say(nm+' em bom estado.')}
+let yaw=0,pitch=0,mx=0,my=0,jid=null,lid=null,lx,ly;
+addEventListener('pointerdown',e=>{if(!play||e.target.id=='use')return;if(e.target.id=='joy')jid=e.pointerId;else{lid=e.pointerId;lx=e.clientX;ly=e.clientY}});
+addEventListener('pointermove',e=>{if(e.pointerId==jid){const r=$('joy').getBoundingClientRect(),c=v=>Math.max(-1,Math.min(1,v/50));mx=c(e.clientX-r.x-55);my=c(e.clientY-r.y-55)}
+if(e.pointerId==lid){yaw-=(e.clientX-lx)*.005;pitch=Math.max(-1.3,Math.min(1.3,pitch-(e.clientY-ly)*.005));lx=e.clientX;ly=e.clientY}});
+const up=e=>{if(e.pointerId==jid){jid=null;mx=my=0}if(e.pointerId==lid)lid=null};addEventListener('pointerup',up);addEventListener('pointercancel',up);
+$('use').onpointerdown=act;
+CARS.forEach((c,i)=>{const b=document.createElement('button');b.textContent=c[0]+(i?'':' (padrão)');b.onclick=()=>build(i);$('menu').append(b)});
+const ray=new T.Raycaster();ray.far=2.8;let t0=0;
+R.setAnimationLoop(t=>{const d=Math.min(.05,(t-t0)/1000);t0=t;
+let x=C.position.x+(Math.cos(yaw)*mx+Math.sin(yaw)*my)*2.5*d,z=C.position.z+(-Math.sin(yaw)*mx+Math.cos(yaw)*my)*2.5*d;
+x=Math.max(-6.5,Math.min(6.5,x));z=Math.max(-5.4,Math.min(6.5,z));if(sit){C.position.set(-.37,1.27,.3)}else if(Math.abs(x)>1.15||Math.abs(z)>2.15){C.position.x=x;C.position.z=z}
+C.rotation.set(pitch,yaw,0);if(hood)hood.rotation.x+=((open?1.15:0)-hood.rotation.x)*.15;
+doors.forEach((o,j)=>o.rotation.y+=((open2?(j?1:-1):0)-o.rotation.y)*.15);if(tampa)tampa.rotation.x+=((tOpen?-1.2:0)-tampa.rotation.x)*.15;S.updateMatrixWorld();ray.setFromCamera({x:0,y:0},C);const h=ray.intersectObjects(S.children,true).find(o=>!o.object.userData.g);cur=h&&h.object.userData.n;
+$('use').textContent=cur?'Usar: '+(PARTS[cur]?PARTS[cur][0]:cur):'Usar';R.render(S,C)});
+</script>
