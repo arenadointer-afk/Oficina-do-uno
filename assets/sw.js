@@ -1,5 +1,5 @@
 // Service Worker — Oficina do Uno Offline Cache (Network-First for fresh updates)
-const CACHE_NAME = 'oficina-uno-v26';
+const CACHE_NAME = 'oficina-uno-v28';
 const PRECACHE = [
   '/',
   '/index.html',

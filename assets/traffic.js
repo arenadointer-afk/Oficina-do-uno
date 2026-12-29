@@ -951,46 +951,255 @@
     }
 
     // === 2. Motorcycle + Detachable Helmeted Rider ===
+    // Optional external GLB cache for user-supplied moto.glb / bicicleta.glb
+    var customTwoWheelerGlbs = { moto: null, bike: null };
+    var customTwoWheelerWaiters = { moto: [], bike: [] };
+
+    function normalizeTwoWheelerGlb(rawScene, targetLen, yawOffset) {
+      var model = rawScene.clone(true);
+      model.traverse(function (ch) {
+        if (!ch.isMesh) return;
+        ch.castShadow = true;
+        ch.receiveShadow = true;
+        var mats = Array.isArray(ch.material) ? ch.material : (ch.material ? [ch.material] : []);
+        for (var mi = 0; mi < mats.length; mi++) {
+          if (mats[mi] && typeof mats[mi].envMapIntensity === 'number') {
+            mats[mi].envMapIntensity = Math.max(mats[mi].envMapIntensity, 1.3);
+          }
+        }
+      });
+      model.updateMatrixWorld(true);
+      var b0 = new THREE.Box3().setFromObject(model);
+      var s0 = new THREE.Vector3();
+      b0.getSize(s0);
+      if (s0.x > s0.z * 1.15) {
+        model.rotation.y += Math.PI / 2;
+        model.updateMatrixWorld(true);
+      }
+      if (typeof yawOffset === 'number') {
+        model.rotation.y += yawOffset;
+        model.updateMatrixWorld(true);
+      } else {
+        // Auto-detect front vs rear along Z using semantic mesh/node names (game forward is -Z)
+        var frontZ = 0, frontN = 0, rearZ = 0, rearN = 0;
+        var nb = new THREE.Box3(), nc = new THREE.Vector3();
+        model.traverse(function (ch) {
+          if (!ch.isMesh || !ch.name) return;
+          var nm = ch.name.toLowerCase();
+          var isFront = /handle|bar|fork|front|head|lamp|steer|visor|guid|farol|frente/.test(nm);
+          var isRear = /seat|saddle|rear|tail|chain|exhaust|muffler|gear|rack|banco|traseir|escap/.test(nm);
+          if (!isFront && !isRear) return;
+          nb.setFromObject(ch);
+          nb.getCenter(nc);
+          if (isFront && !isRear) { frontZ += nc.z; frontN++; }
+          else if (isRear && !isFront) { rearZ += nc.z; rearN++; }
+        });
+        if (frontN > 0 && rearN > 0 && (frontZ / frontN) > (rearZ / rearN)) {
+          model.rotation.y += Math.PI;
+          model.updateMatrixWorld(true);
+        }
+      }
+      var b1 = new THREE.Box3().setFromObject(model);
+      var s1 = new THREE.Vector3();
+      b1.getSize(s1);
+      var len = Math.max(s1.x, s1.z);
+      if (len > 0.001) model.scale.setScalar(targetLen / len);
+      model.updateMatrixWorld(true);
+      var b2 = new THREE.Box3().setFromObject(model);
+      var c2 = new THREE.Vector3();
+      b2.getCenter(c2);
+      model.position.x -= c2.x;
+      model.position.z -= c2.z;
+      model.position.y -= b2.min.y;
+      return model;
+    }
+
+    function probeAndLoadTwoWheelerGlb(kind, url, targetLen, yawOffset) {
+      if (!window.GLTFLoader || typeof fetch !== 'function') return;
+      fetch(url, { method: 'HEAD' }).then(function (res) {
+        if (!res || !res.ok) return;
+        var ct = (res.headers && res.headers.get('content-type')) || '';
+        if (/text\/html/i.test(ct)) return;
+        new window.GLTFLoader().load(url, function (gltf) {
+          var scn = gltf.scene || (gltf.scenes && gltf.scenes[0]);
+          if (!scn) return;
+          customTwoWheelerGlbs[kind] = { scene: scn, targetLen: targetLen, yawOffset: yawOffset };
+          var list = customTwoWheelerWaiters[kind];
+          customTwoWheelerWaiters[kind] = [];
+          for (var i = 0; i < list.length; i++) list[i](scn, targetLen, yawOffset);
+        }, undefined, function () {});
+      }).catch(function () {});
+    }
+    probeAndLoadTwoWheelerGlb('moto', '/models/moto.glb', 2.02);
+    // bicicleta.glb (sports_bike) was authored facing +Z (handlebar z=+0.32, seat z=-0.23);
+    // rotating Math.PI aligns handlebar to -Z (game forward) and chain to +X (right side).
+    probeAndLoadTwoWheelerGlb('bike', '/models/bicicleta.glb', 1.76, Math.PI);
+
+    function makeSpokedWheel(outerR, tireThick, rimR, spokeCount, matTire, matRim) {
+      var wg = new THREE.Group();
+      var tire = new THREE.Mesh(new THREE.TorusGeometry(outerR - tireThick * 0.5, tireThick * 0.5, 8, 18), matTire);
+      tire.rotation.y = Math.PI / 2;
+      tire.castShadow = true;
+      wg.add(tire);
+      var rim = new THREE.Mesh(new THREE.TorusGeometry(rimR, Math.max(0.014, tireThick * 0.22), 6, 16), matRim);
+      rim.rotation.y = Math.PI / 2;
+      wg.add(rim);
+      var hub = new THREE.Mesh(new THREE.CylinderGeometry(0.045, 0.045, tireThick * 1.15, 8), matRim);
+      hub.rotation.z = Math.PI / 2;
+      wg.add(hub);
+      for (var si = 0; si < spokeCount; si++) {
+        var sp = new THREE.Mesh(new THREE.BoxGeometry(0.012, rimR * 1.96, 0.014), matRim);
+        sp.rotation.x = (si / spokeCount) * Math.PI;
+        wg.add(sp);
+      }
+      return wg;
+    }
+
     function makeMoto(color) {
       var g = new THREE.Group();
-      addAo(g, 0.85, 2.2);
+      addAo(g, 0.92, 2.25);
       var bikeBody = new THREE.Group();
       g.add(bikeBody);
 
-      var bodyMat = new THREE.MeshStandardMaterial({ color: color, roughness: 0.35, metalness: 0.5 });
-      var jacket = new THREE.MeshStandardMaterial({ color: pick([0x1f2428, 0x7c2020, 0x243b5a]), roughness: 0.78 });
-      var helmet = new THREE.MeshStandardMaterial({ color: pick([0xe6e8ea, 0x1a1c1f, 0xd63636, 0x2455a4]), roughness: 0.25, metalness: 0.3 });
+      var procMeshGrp = new THREE.Group();
+      bikeBody.add(procMeshGrp);
 
-      var frame = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.34, 1.38), bodyMat);
-      frame.position.set(0, 0.62, 0); frame.castShadow = true; bikeBody.add(frame);
-      var tank = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.24, 0.50), bodyMat);
-      tank.position.set(0, 0.82, -0.18); bikeBody.add(tank);
-      var bar = new THREE.Mesh(new THREE.BoxGeometry(0.68, 0.05, 0.05), chromeMat);
-      bar.position.set(0, 0.96, -0.48); bikeBody.add(bar);
-      var hl = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.14, 0.06), headMat);
-      hl.position.set(0, 0.86, -0.72); bikeBody.add(hl);
-      var tl = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.08, 0.05), tailMat);
-      tl.position.set(0, 0.72, 0.74); bikeBody.add(tl);
+      var bodyMat = new THREE.MeshPhysicalMaterial({
+        color: color, roughness: 0.22, metalness: 0.62, clearcoat: 1.0, clearcoatRoughness: 0.09, envMapIntensity: 1.35,
+      });
+      var rubberMat = new THREE.MeshStandardMaterial({ color: 0x16171a, roughness: 0.92, metalness: 0.0 });
+      var engineMat = new THREE.MeshStandardMaterial({ color: 0x2a2e35, roughness: 0.45, metalness: 0.72 });
+      var seatMat = new THREE.MeshStandardMaterial({ color: 0x1f1c1b, roughness: 0.86, metalness: 0.05 });
+      var visorMat = new THREE.MeshPhysicalMaterial({ color: 0x0b1220, roughness: 0.08, metalness: 0.55, clearcoat: 1.0 });
+      var jacket = new THREE.MeshStandardMaterial({ color: pick([0x1f2428, 0x7c2020, 0x243b5a, 0x2b3036]), roughness: 0.82 });
+      var pantsMat = new THREE.MeshStandardMaterial({ color: pick(pantsPalette), roughness: 0.90 });
+      var helmet = new THREE.MeshStandardMaterial({ color: pick([0xe6e8ea, 0x1a1c1f, 0xd63636, 0x2455a4, 0xf59e0b]), roughness: 0.22, metalness: 0.35 });
 
-      var wheels = [];
-      var wGeo = new THREE.CylinderGeometry(0.29, 0.29, 0.11, 12);
-      for (var wz = -0.64; wz <= 0.64; wz += 1.28) {
-        var wg = new THREE.Group();
-        wg.position.set(0, 0.29, wz);
-        var t = new THREE.Mesh(wGeo, darkMat); t.rotation.z = Math.PI / 2; wg.add(t);
-        bikeBody.add(wg); wheels.push(wg);
+      // Cradle frame & rear swingarm
+      var spineFrame = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.14, 1.08), darkMat);
+      spineFrame.position.set(0, 0.66, -0.02); procMeshGrp.add(spineFrame);
+      var engineBlk = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.34, 0.44), engineMat);
+      engineBlk.position.set(0, 0.48, -0.08); engineBlk.castShadow = true; procMeshGrp.add(engineBlk);
+      for (var fi = 0; fi < 4; fi++) {
+        var fin = new THREE.Mesh(new THREE.BoxGeometry(0.31, 0.022, 0.28), chromeMat);
+        fin.position.set(0, 0.52 + fi * 0.052, -0.10); procMeshGrp.add(fin);
+      }
+      var swingL = new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.08, 0.58), engineMat);
+      swingL.position.set(-0.14, 0.33, 0.40); procMeshGrp.add(swingL);
+      var swingR = swingL.clone(); swingR.position.x = 0.14; procMeshGrp.add(swingR);
+
+      // Sculpted teardrop fuel tank & stepped seat
+      var tank = new THREE.Mesh(new THREE.SphereGeometry(0.24, 12, 10), bodyMat);
+      tank.scale.set(0.84, 0.72, 1.48);
+      tank.position.set(0, 0.84, -0.16); tank.castShadow = true; procMeshGrp.add(tank);
+      var seat = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.11, 0.64), seatMat);
+      seat.position.set(0, 0.75, 0.32); seat.rotation.x = -0.06; seat.castShadow = true; procMeshGrp.add(seat);
+      var tailFair = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.12, 0.36), bodyMat);
+      tailFair.position.set(0, 0.78, 0.66); tailFair.rotation.x = 0.24; procMeshGrp.add(tailFair);
+
+      // Exhaust pipe + muffler with chrome heat shield
+      var pipe = new THREE.Mesh(new THREE.CylinderGeometry(0.036, 0.036, 0.92, 8), engineMat);
+      pipe.rotation.x = Math.PI / 2 - 0.14;
+      pipe.position.set(0.20, 0.36, 0.24); procMeshGrp.add(pipe);
+      var muffler = new THREE.Mesh(new THREE.CylinderGeometry(0.062, 0.054, 0.54, 10), chromeMat);
+      muffler.rotation.x = Math.PI / 2 - 0.18;
+      muffler.position.set(0.21, 0.46, 0.56); muffler.castShadow = true; procMeshGrp.add(muffler);
+
+      // Telescopic front forks + triple clamp + mudguard
+      for (var fs = -1; fs <= 1; fs += 2) {
+        var fork = new THREE.Mesh(new THREE.CylinderGeometry(0.026, 0.032, 0.78, 8), chromeMat);
+        fork.position.set(fs * 0.12, 0.64, -0.52);
+        fork.rotation.x = -0.34; fork.castShadow = true; procMeshGrp.add(fork);
+      }
+      var fFender = new THREE.Mesh(new THREE.CylinderGeometry(0.35, 0.35, 0.14, 10, 1, true, 0.25, Math.PI * 0.52), bodyMat);
+      fFender.rotation.z = Math.PI / 2; fFender.material = bodyMat.clone(); fFender.material.side = THREE.DoubleSide;
+      fFender.position.set(0, 0.32, -0.68); procMeshGrp.add(fFender);
+
+      // Wide handlebars + black rubber grips + mirrors + levers
+      var bar = new THREE.Mesh(new THREE.CylinderGeometry(0.020, 0.020, 0.70, 8), chromeMat);
+      bar.rotation.z = Math.PI / 2;
+      bar.position.set(0, 0.99, -0.36); procMeshGrp.add(bar);
+      for (var gs = -1; gs <= 1; gs += 2) {
+        var grip = new THREE.Mesh(new THREE.CylinderGeometry(0.026, 0.026, 0.14, 8), rubberMat);
+        grip.rotation.z = Math.PI / 2;
+        grip.position.set(gs * 0.32, 0.99, -0.34); procMeshGrp.add(grip);
+        var mStem = new THREE.Mesh(new THREE.CylinderGeometry(0.008, 0.008, 0.18, 5), darkMat);
+        mStem.position.set(gs * 0.24, 1.08, -0.36); mStem.rotation.z = gs * -0.25; procMeshGrp.add(mStem);
+        var mirror = new THREE.Mesh(new THREE.BoxGeometry(0.11, 0.065, 0.025), darkMat);
+        mirror.position.set(gs * 0.29, 1.16, -0.36); procMeshGrp.add(mirror);
       }
 
+      // Footpegs
+      var pegBar = new THREE.Mesh(new THREE.CylinderGeometry(0.018, 0.018, 0.56, 6), darkMat);
+      pegBar.rotation.z = Math.PI / 2;
+      pegBar.position.set(0, 0.30, 0.06); procMeshGrp.add(pegBar);
+
+      // Round/modern headlight housing + HDR lens + taillight
+      var hlHouse = new THREE.Mesh(new THREE.CylinderGeometry(0.105, 0.095, 0.12, 10), darkMat);
+      hlHouse.rotation.x = Math.PI / 2;
+      hlHouse.position.set(0, 0.88, -0.58); procMeshGrp.add(hlHouse);
+      var hl = new THREE.Mesh(new THREE.CircleGeometry(0.092, 10), headMat);
+      hl.rotation.y = Math.PI;
+      hl.position.set(0, 0.88, -0.642); procMeshGrp.add(hl);
+      var tl = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.065, 0.04), tailMat);
+      tl.position.set(0, 0.78, 0.84); procMeshGrp.add(tl);
+
+      var wheels = [];
+      for (var wz = -0.68; wz <= 0.68; wz += 1.36) {
+        var wg = makeSpokedWheel(0.32, wz < 0 ? 0.105 : 0.135, 0.22, 5, rubberMat, chromeMat);
+        wg.position.set(0, 0.32, wz);
+        var disc = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.14, 0.016, 12), chromeMat);
+        disc.rotation.z = Math.PI / 2; disc.position.x = -0.075; wg.add(disc);
+        procMeshGrp.add(wg);
+        wheels.push(wg);
+      }
+
+      // Auto-attach moto.glb if already loaded or uploaded later!
+      function applyMotoGlb(rawScn, tLen, yOff) {
+        procMeshGrp.visible = false;
+        var norm = normalizeTwoWheelerGlb(rawScn, tLen, yOff);
+        bikeBody.add(norm);
+      }
+      if (customTwoWheelerGlbs.moto) {
+        applyMotoGlb(customTwoWheelerGlbs.moto.scene, customTwoWheelerGlbs.moto.targetLen, customTwoWheelerGlbs.moto.yawOffset);
+      } else {
+        customTwoWheelerWaiters.moto.push(applyMotoGlb);
+      }
+
+      // Properly posed NPC rider (leaning forward toward tank, hands ON grips, bent knees/feet on pegs!)
       var riderGroup = new THREE.Group();
-      var torso = new THREE.Mesh(new THREE.BoxGeometry(0.34, 0.50, 0.22), jacket);
-      torso.position.set(0, 1.12, 0.14); torso.rotation.x = -0.24; torso.castShadow = true; riderGroup.add(torso);
-      var head = new THREE.Mesh(new THREE.SphereGeometry(0.14, 10, 8), helmet);
-      head.position.set(0, 1.48, 0.04); head.castShadow = true; riderGroup.add(head);
+      var hipPiv = new THREE.Group(); hipPiv.position.set(0, 0.78, 0.20); riderGroup.add(hipPiv);
+      var torso = new THREE.Group(); torso.rotation.x = -0.34; hipPiv.add(torso); // Lean FORWARD toward -Z!
+      var chest = new THREE.Mesh(new THREE.BoxGeometry(0.33, 0.46, 0.21), jacket);
+      chest.position.set(0, 0.24, 0); chest.castShadow = true; torso.add(chest);
+      var head = new THREE.Mesh(new THREE.SphereGeometry(0.138, 10, 8), helmet);
+      head.position.set(0, 0.58, -0.02); head.castShadow = true; torso.add(head);
+      var visor = new THREE.Mesh(new THREE.BoxGeometry(0.20, 0.085, 0.10), visorMat);
+      visor.position.set(0, 0.58, -0.10); torso.add(visor);
       for (var s = -1; s <= 1; s += 2) {
-        var arm = new THREE.Mesh(new THREE.BoxGeometry(0.09, 0.44, 0.09), jacket);
-        arm.position.set(s * 0.21, 1.09, -0.18); arm.rotation.x = 1.12; riderGroup.add(arm);
-        var leg = new THREE.Mesh(new THREE.BoxGeometry(0.11, 0.44, 0.11), darkMat);
-        leg.position.set(s * 0.18, 0.68, 0.02); leg.rotation.x = 0.65; riderGroup.add(leg);
+        // Shoulder-attached arm reaching forward to grip handlebar end
+        var sh = new THREE.Group(); sh.position.set(s * 0.20, 0.42, -0.02);
+        sh.rotation.set(1.18, s * 0.22, s * -0.14);
+        var uArm = new THREE.Mesh(new THREE.BoxGeometry(0.085, 0.26, 0.085), jacket);
+        uArm.position.y = -0.12; sh.add(uArm);
+        var fArm = new THREE.Group(); fArm.position.set(0, -0.24, 0); fArm.rotation.x = 0.22;
+        var lArm = new THREE.Mesh(new THREE.BoxGeometry(0.075, 0.26, 0.075), jacket);
+        lArm.position.y = -0.12; fArm.add(lArm);
+        var glove = new THREE.Mesh(new THREE.BoxGeometry(0.075, 0.075, 0.085), rubberMat);
+        glove.position.y = -0.26; fArm.add(glove);
+        sh.add(fArm); torso.add(sh);
+
+        // Jointed leg hugging tank with bent knee & foot on peg
+        var legHip = new THREE.Group(); legHip.position.set(s * 0.15, 0.02, 0.0);
+        legHip.rotation.set(1.06, 0, s * 0.18);
+        var thigh = new THREE.Mesh(new THREE.BoxGeometry(0.11, 0.36, 0.11), pantsMat);
+        thigh.position.y = -0.18; legHip.add(thigh);
+        var knee = new THREE.Group(); knee.position.set(0, -0.35, 0); knee.rotation.x = -1.42;
+        var shin = new THREE.Mesh(new THREE.BoxGeometry(0.095, 0.36, 0.095), pantsMat);
+        shin.position.y = -0.18; knee.add(shin);
+        var boot = new THREE.Mesh(new THREE.BoxGeometry(0.10, 0.08, 0.19), rubberMat);
+        boot.position.set(0, -0.36, -0.05); knee.add(boot);
+        legHip.add(knee); hipPiv.add(legHip);
       }
       bikeBody.add(riderGroup);
       root.add(g);
@@ -1000,45 +1209,113 @@
     // === 3. Bicycle + Detachable Pedaling Cyclist ===
     function makeBicycle(color) {
       var g = new THREE.Group();
-      addAo(g, 0.72, 1.85);
+      addAo(g, 0.78, 1.90);
       var bikeBody = new THREE.Group();
       g.add(bikeBody);
 
-      var frameMat = new THREE.MeshStandardMaterial({ color: color, roughness: 0.4, metalness: 0.45 });
-      var shirt = new THREE.MeshStandardMaterial({ color: pick(shirtPalette), roughness: 0.8 });
-      var pants = new THREE.MeshStandardMaterial({ color: pick(pantsPalette), roughness: 0.88 });
-      var skin = new THREE.MeshStandardMaterial({ color: pick(skinPalette), roughness: 0.65 });
+      var procMeshGrp = new THREE.Group();
+      bikeBody.add(procMeshGrp);
 
-      var topTube = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.06, 0.92), frameMat);
-      topTube.position.set(0, 0.76, 0); bikeBody.add(topTube);
-      var seatTube = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.50, 0.06), frameMat);
-      seatTube.position.set(0, 0.62, 0.22); bikeBody.add(seatTube);
-      var bar = new THREE.Mesh(new THREE.BoxGeometry(0.56, 0.04, 0.04), chromeMat);
-      bar.position.set(0, 0.94, -0.44); bikeBody.add(bar);
+      var frameMat = new THREE.MeshPhysicalMaterial({
+        color: color, roughness: 0.28, metalness: 0.52, clearcoat: 0.85, clearcoatRoughness: 0.12,
+      });
+      var rubberMat = new THREE.MeshStandardMaterial({ color: 0x18191c, roughness: 0.92, metalness: 0.0 });
+      var shirt = new THREE.MeshStandardMaterial({ color: pick(shirtPalette), roughness: 0.85 });
+      var pants = new THREE.MeshStandardMaterial({ color: pick(pantsPalette), roughness: 0.90 });
+      var skin = new THREE.MeshStandardMaterial({ color: pick(skinPalette), roughness: 0.72 });
+      var hair = new THREE.MeshStandardMaterial({ color: pick([0x1c1512, 0x4b2e19, 0x0f0e0d, 0x705130]), roughness: 0.92 });
+
+      // Full realistic diamond bicycle frame (top tube, down tube, seat tube, chainstays, seatstays, head tube & fork)
+      function addTube(x1, y1, z1, x2, y2, z2, r, mat) {
+        var v1 = new THREE.Vector3(x1, y1, z1);
+        var v2 = new THREE.Vector3(x2, y2, z2);
+        var dist = v1.distanceTo(v2);
+        var m = new THREE.Mesh(new THREE.CylinderGeometry(r, r, dist, 6), mat);
+        m.position.copy(v1).add(v2).multiplyScalar(0.5);
+        m.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), v2.clone().sub(v1).normalize());
+        m.castShadow = true;
+        procMeshGrp.add(m);
+      }
+      // Head tube (-0.34, 0.78..0.88), bottom bracket (0, 0.30, 0.02), seat cluster (0, 0.76, 0.20)
+      addTube(0, 0.76, 0.20, 0, 0.78, -0.34, 0.022, frameMat); // top tube
+      addTube(0, 0.30, 0.02, 0, 0.68, -0.31, 0.024, frameMat); // down tube
+      addTube(0, 0.30, 0.02, 0, 0.76, 0.20, 0.022, frameMat);  // seat tube
+      addTube(0, 0.66, -0.30, 0, 0.88, -0.36, 0.026, frameMat); // head tube
+      for (var bs = -1; bs <= 1; bs += 2) {
+        addTube(bs * 0.03, 0.30, 0.02, bs * 0.06, 0.31, 0.56, 0.014, frameMat); // chainstays
+        addTube(bs * 0.02, 0.74, 0.20, bs * 0.06, 0.31, 0.56, 0.014, frameMat); // seatstays
+        addTube(bs * 0.02, 0.68, -0.31, bs * 0.055, 0.31, -0.56, 0.016, frameMat); // front fork blades
+      }
+      // Stem + wide handlebar + rubber grips
+      addTube(0, 0.86, -0.36, 0, 0.99, -0.34, 0.018, chromeMat);
+      var bar = new THREE.Mesh(new THREE.CylinderGeometry(0.015, 0.015, 0.58, 7), chromeMat);
+      bar.rotation.z = Math.PI / 2;
+      bar.position.set(0, 0.99, -0.34); procMeshGrp.add(bar);
+      for (var bgs = -1; bgs <= 1; bgs += 2) {
+        var bGrip = new THREE.Mesh(new THREE.CylinderGeometry(0.021, 0.021, 0.12, 7), rubberMat);
+        bGrip.rotation.z = Math.PI / 2;
+        bGrip.position.set(bgs * 0.27, 0.99, -0.32); procMeshGrp.add(bGrip);
+      }
+      // Saddle + seatpost
+      addTube(0, 0.76, 0.20, 0, 0.87, 0.23, 0.015, chromeMat);
+      var saddle = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.05, 0.26), rubberMat);
+      saddle.position.set(0, 0.88, 0.22); procMeshGrp.add(saddle);
+      // Crankset ring
+      var chainring = new THREE.Mesh(new THREE.CylinderGeometry(0.095, 0.095, 0.016, 12), chromeMat);
+      chainring.rotation.z = Math.PI / 2;
+      chainring.position.set(0.055, 0.30, 0.02); procMeshGrp.add(chainring);
 
       var wheels = [];
-      var tGeo = new THREE.TorusGeometry(0.30, 0.032, 6, 14);
-      for (var wz = -0.54; wz <= 0.54; wz += 1.08) {
-        var wg = new THREE.Group();
-        wg.position.set(0, 0.30, wz);
-        var t = new THREE.Mesh(tGeo, darkMat); t.rotation.y = Math.PI / 2; wg.add(t);
-        var spoke = new THREE.Mesh(new THREE.BoxGeometry(0.015, 0.58, 0.02), chromeMat);
-        wg.add(spoke);
-        bikeBody.add(wg); wheels.push(wg);
+      for (var wz = -0.56; wz <= 0.56; wz += 1.12) {
+        var wg = makeSpokedWheel(0.31, 0.056, 0.27, 6, rubberMat, chromeMat);
+        wg.position.set(0, 0.31, wz);
+        procMeshGrp.add(wg);
+        wheels.push(wg);
       }
 
+      // Auto-attach bicicleta.glb if already loaded or uploaded later!
+      function applyBikeGlb(rawScn, tLen, yOff) {
+        procMeshGrp.visible = false;
+        var norm = normalizeTwoWheelerGlb(rawScn, tLen, yOff);
+        bikeBody.add(norm);
+      }
+      if (customTwoWheelerGlbs.bike) {
+        applyBikeGlb(customTwoWheelerGlbs.bike.scene, customTwoWheelerGlbs.bike.targetLen, customTwoWheelerGlbs.bike.yawOffset);
+      } else {
+        customTwoWheelerWaiters.bike.push(applyBikeGlb);
+      }
+
+      // Properly posed NPC cyclist (seated cleanly on saddle y=0.91, z=0.215, gripping handlebar z=-0.33!)
       var riderGroup = new THREE.Group();
-      var torso = new THREE.Mesh(new THREE.BoxGeometry(0.30, 0.46, 0.19), shirt);
-      torso.position.set(0, 1.15, 0.14); torso.rotation.x = 0.28; torso.castShadow = true; riderGroup.add(torso);
-      var head = new THREE.Mesh(new THREE.SphereGeometry(0.12, 10, 8), skin);
-      head.position.set(0, 1.48, 0.03); riderGroup.add(head);
+      var hipPiv = new THREE.Group(); hipPiv.position.set(0, 0.91, 0.215); riderGroup.add(hipPiv);
+      var torso = new THREE.Group(); torso.rotation.x = -0.46; hipPiv.add(torso); // Lean FORWARD toward -Z!
+      var chest = new THREE.Mesh(new THREE.BoxGeometry(0.30, 0.44, 0.19), shirt);
+      chest.position.set(0, 0.23, 0); chest.castShadow = true; torso.add(chest);
+      var head = new THREE.Mesh(new THREE.SphereGeometry(0.122, 10, 8), skin);
+      head.position.set(0, 0.55, -0.02); torso.add(head);
+      var hairC = new THREE.Mesh(new THREE.SphereGeometry(0.128, 9, 5, 0, Math.PI * 2, 0, Math.PI * 0.56), hair);
+      hairC.position.set(0, 0.57, -0.01); torso.add(hairC);
+      for (var cs = -1; cs <= 1; cs += 2) {
+        var cSh = new THREE.Group(); cSh.position.set(cs * 0.18, 0.40, -0.02);
+        cSh.rotation.set(1.32, cs * 0.18, cs * -0.14);
+        var cArm = new THREE.Mesh(new THREE.BoxGeometry(0.075, 0.44, 0.075), skin);
+        cArm.position.y = -0.22; cSh.add(cArm);
+        torso.add(cSh);
+      }
 
       var legs = [];
       for (var s = -1; s <= 1; s += 2) {
         var lp = new THREE.Group();
-        lp.position.set(s * 0.11, 0.88, 0.22);
-        var leg = new THREE.Mesh(new THREE.BoxGeometry(0.095, 0.52, 0.095), pants);
-        leg.position.y = -0.24; lp.add(leg);
+        lp.position.set(s * 0.11, 0.91, 0.215);
+        lp.rotation.x = 0.85;
+        var thigh = new THREE.Mesh(new THREE.BoxGeometry(0.095, 0.30, 0.095), pants);
+        thigh.position.y = -0.15; lp.add(thigh);
+        var knee = new THREE.Group(); knee.position.set(0, -0.28, 0); knee.rotation.x = -1.05;
+        var shin = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.30, 0.08), skin);
+        shin.position.y = -0.15; knee.add(shin);
+        var shoe = new THREE.Mesh(new THREE.BoxGeometry(0.085, 0.06, 0.16), rubberMat);
+        shoe.position.set(0, -0.30, -0.04); knee.add(shoe);
+        lp.add(knee);
         riderGroup.add(lp); legs.push(lp);
       }
       bikeBody.add(riderGroup);

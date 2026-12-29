@@ -1320,47 +1320,50 @@
         if (usingGlb && glbRig) {
           var b = glbRig.bones;
           glbRig.holder.rotation.z = -(lean || 0);
-          b.hips.position.y = isBike ? 0.72 : 0.66;
-          b.spine.rotation.set(isBike ? 0.36 : 0.26, -s * 0.18, 0);
-          b.head.rotation.x = -0.18;
-          b.lArm.rotation.set(-1.12, 0, -1.24);
-          b.rArm.rotation.set(-1.12, 0, 1.24);
-          b.lFore.rotation.set(0, -0.32, 0);
-          b.rFore.rotation.set(0, 0.32, 0);
+          glbRig.holder.rotation.x = 0;
+          glbRig.holder.position.y = 0;
+          b.hips.position.set(0, isBike ? 0.78 : 0.74, isBike ? -0.20 : -0.14);
+          b.spine.rotation.set(isBike ? 0.48 : 0.34, -s * 0.14, 0);
+          b.head.rotation.x = isBike ? -0.38 : -0.28;
+          // Reach cleanly forward onto handlebar grips (no sideways XYZ twist!)
+          b.lArm.rotation.set(0, isBike ? -1.20 : -1.16, isBike ? -0.64 : -0.58);
+          b.rArm.rotation.set(0, isBike ? 1.20 : 1.16, isBike ? 0.64 : 0.58);
+          b.lFore.rotation.set(0, isBike ? -0.18 : -0.22, 0);
+          b.rFore.rotation.set(0, isBike ? 0.18 : 0.22, 0);
           b.rHand.rotation.set(0, 0, 0);
-          b.rFingers.rotation.set(0, 0, 1.18);
+          b.rFingers.rotation.set(0, 0, 1.28);
           if (isBike) {
-            var swing = Math.sin(p) * 0.42;
-            b.lThigh.rotation.set(-1.05 - swing, 0, 0.18);
-            b.rThigh.rotation.set(-1.05 + swing, 0, -0.18);
-            b.lShin.rotation.x = 1.22 + Math.cos(p) * 0.32;
-            b.rShin.rotation.x = 1.22 - Math.cos(p) * 0.32;
+            var swing = Math.sin(p) * 0.38;
+            b.lThigh.rotation.set(-1.18 - swing, 0, 0.16);
+            b.rThigh.rotation.set(-1.18 + swing, 0, -0.16);
+            b.lShin.rotation.x = 1.32 + Math.cos(p) * 0.30;
+            b.rShin.rotation.x = 1.32 - Math.cos(p) * 0.30;
           } else {
-            b.lThigh.rotation.set(-1.18, 0, 0.24);
-            b.rThigh.rotation.set(-1.18, 0, -0.24);
-            b.lShin.rotation.x = 1.44;
-            b.rShin.rotation.x = 1.44;
+            b.lThigh.rotation.set(-1.18, 0, 0.22);
+            b.rThigh.rotation.set(-1.18, 0, -0.22);
+            b.lShin.rotation.x = 1.56;
+            b.rShin.rotation.x = 1.56;
           }
         } else {
           rig.rotation.z = lean || 0;
-          body.position.y = isBike ? 0.68 : 0.62;
-          body.position.z = isBike ? 0.16 : 0.14;
-          body.rotation.x = isBike ? -0.34 : -0.24;
-          body.rotation.y = s * 0.20;
-          la.sh.rotation.x = isBike ? 1.24 : 1.15; ra.sh.rotation.x = isBike ? 1.24 : 1.15;
-          la.sh.rotation.z = isBike ? 0.10 : 0.20; ra.sh.rotation.z = isBike ? -0.10 : -0.20;
-          la.el.rotation.x = isBike ? 0.28 : 0.34; ra.el.rotation.x = isBike ? 0.28 : 0.34;
-          ll.hip.position.set(-0.135, isBike ? 0.64 : 0.58, isBike ? 0.16 : 0.14);
-          rl.hip.position.set(0.135, isBike ? 0.64 : 0.58, isBike ? 0.16 : 0.14);
+          body.position.y = isBike ? 0.76 : 0.68;
+          body.position.z = isBike ? 0.21 : 0.16;
+          body.rotation.x = isBike ? -0.44 : -0.32;
+          body.rotation.y = s * 0.16;
+          la.sh.rotation.set(isBike ? 1.32 : 1.18, s * 0.12, isBike ? -0.14 : -0.14);
+          ra.sh.rotation.set(isBike ? 1.32 : 1.18, s * 0.12, isBike ? 0.14 : 0.14);
+          la.el.rotation.x = isBike ? 0.20 : 0.24; ra.el.rotation.x = isBike ? 0.20 : 0.24;
+          ll.hip.position.set(-0.135, isBike ? 0.72 : 0.62, isBike ? 0.21 : 0.16);
+          rl.hip.position.set(0.135, isBike ? 0.72 : 0.62, isBike ? 0.21 : 0.16);
           if (isBike) {
-            var sw = Math.sin(p) * 0.42;
-            ll.hip.rotation.x = 1.05 + sw; rl.hip.rotation.x = 1.05 - sw;
+            var sw = Math.sin(p) * 0.38;
+            ll.hip.rotation.x = 1.12 + sw; rl.hip.rotation.x = 1.12 - sw;
             ll.hip.rotation.z = -0.16; rl.hip.rotation.z = 0.16;
-            ll.knee.rotation.x = -1.25 - Math.cos(p) * 0.35; rl.knee.rotation.x = -1.25 + Math.cos(p) * 0.35;
+            ll.knee.rotation.x = -1.28 - Math.cos(p) * 0.30; rl.knee.rotation.x = -1.28 + Math.cos(p) * 0.30;
           } else {
-            ll.hip.rotation.x = 1.18; rl.hip.rotation.x = 1.18;
-            ll.hip.rotation.z = -0.24; rl.hip.rotation.z = 0.24;
-            ll.knee.rotation.x = -1.48; rl.knee.rotation.x = -1.48;
+            ll.hip.rotation.x = 1.14; rl.hip.rotation.x = 1.14;
+            ll.hip.rotation.z = -0.22; rl.hip.rotation.z = 0.22;
+            ll.knee.rotation.x = -1.52; rl.knee.rotation.x = -1.52;
           }
         }
         root.position.set(x, y, z);
