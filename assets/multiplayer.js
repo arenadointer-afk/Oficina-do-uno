@@ -198,12 +198,26 @@
 
     function makeRemoteVehicle() {
       var vg = new THREE.Group();
-      var bodyMat = new THREE.MeshStandardMaterial({ color: 0x5E1418, roughness: 0.34, metalness: 0.55 });
-      var glassMat = new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.18, metalness: 0.5, transparent: true, opacity: 0.52 });
-      var wheelMat = new THREE.MeshStandardMaterial({ color: 0x151618, roughness: 0.88 });
-      var rimMat = new THREE.MeshStandardMaterial({ color: 0xcbd5e1, roughness: 0.35, metalness: 0.8 });
-      var hlMat = new THREE.MeshBasicMaterial({ color: 0xfff3c4 });
-      var tlMat = new THREE.MeshBasicMaterial({ color: 0xdc2626 });
+      var bodyMat = new THREE.MeshPhysicalMaterial({
+        color: 0x5E1418,
+        roughness: 0.22,
+        metalness: 0.60,
+        clearcoat: 1.0,
+        clearcoatRoughness: 0.095,
+        envMapIntensity: 1.32,
+      });
+      var glassMat = new THREE.MeshPhysicalMaterial({
+        color: 0x1e293b,
+        roughness: 0.06,
+        metalness: 0.45,
+        clearcoat: 1.0,
+        transparent: true,
+        opacity: 0.62,
+      });
+      var wheelMat = new THREE.MeshStandardMaterial({ color: 0x151618, roughness: 0.92, metalness: 0.0 });
+      var rimMat = new THREE.MeshStandardMaterial({ color: 0xcbd5e1, roughness: 0.30, metalness: 0.85 });
+      var hlMat = new THREE.MeshStandardMaterial({ color: 0xfff4d6, emissive: 0xffe4a3, emissiveIntensity: 1.65, roughness: 0.15 });
+      var tlMat = new THREE.MeshStandardMaterial({ color: 0x7f1d1d, emissive: 0xef4444, emissiveIntensity: 1.35, roughness: 0.20 });
 
       var chassis = new THREE.Mesh(new THREE.BoxGeometry(1.58, 0.62, 3.45), bodyMat);
       chassis.position.y = 0.62; chassis.castShadow = true; vg.add(chassis);
@@ -252,9 +266,31 @@
           actionT: 0,
           actionKind: null,
           fallAngle: 0,
+          netVx: 0, netVz: 0, netVvX: 0, netVvZ: 0,
+          lastNetAt: performance.now(),
+          _shOn: true, _shMeshes: null,
         };
         remotes[data.id] = r;
       } else {
+        var nowMs = performance.now();
+        var pktDt = Math.max(0.03, Math.min(0.45, (nowMs - (r.lastNetAt || nowMs)) / 1000));
+        if (data.x != null && r.data.x != null) {
+          r.netVx = Math.max(-28, Math.min(28, (data.x - r.data.x) / pktDt));
+        }
+        if (data.z != null && r.data.z != null) {
+          r.netVz = Math.max(-28, Math.min(28, (data.z - r.data.z) / pktDt));
+        }
+        var tvx = data.vehX != null ? data.vehX : data.x;
+        var tvz = data.vehZ != null ? data.vehZ : data.z;
+        var pvx = r.data.vehX != null ? r.data.vehX : r.data.x;
+        var pvz = r.data.vehZ != null ? r.data.vehZ : r.data.z;
+        if (tvx != null && pvx != null) {
+          r.netVvX = Math.max(-42, Math.min(42, (tvx - pvx) / pktDt));
+        }
+        if (tvz != null && pvz != null) {
+          r.netVvZ = Math.max(-42, Math.min(42, (tvz - pvz) / pktDt));
+        }
+        r.lastNetAt = nowMs;
         Object.assign(r.data, data);
         if (data.outfit) {
           r.av.applyOutfit(data.outfit);
@@ -486,12 +522,28 @@
 
     function update(dt, localDriverCar) {
       var ids = Object.keys(remotes);
+      var nowMs = performance.now();
+      var k = 1 - Math.exp(-12.5 * Math.min(dt, 0.1));
+      var refX = localDriverCar ? localDriverCar.x : (window.__camRefX || 0);
+      var refZ = localDriverCar ? localDriverCar.z : (window.__camRefZ || 0);
+      var shDistSq = 36 * 36;
       for (var i = 0; i < ids.length; i++) {
         var r = remotes[ids[i]];
         var d = r.data;
         if (r.actionT > 0) r.actionT = Math.max(0, r.actionT - dt);
 
-        var k = Math.min(1, dt * 11);
+        // Distance-based shadow LOD culling for remote vehicles/players
+        var rdxRef = r.x - refX, rdzRef = r.z - refZ;
+        var shOn = (rdxRef * rdxRef + rdzRef * rdzRef) < shDistSq;
+        if (r._shOn !== shOn) {
+          r._shOn = shOn;
+          if (!r._shMeshes) {
+            r._shMeshes = [];
+            r.av.g.traverse(function (ch) { if (ch.isMesh && ch.castShadow) r._shMeshes.push(ch); });
+            r.rv.g.traverse(function (ch) { if (ch.isMesh && ch.castShadow) r._shMeshes.push(ch); });
+          }
+          for (var sm = 0; sm < r._shMeshes.length; sm++) r._shMeshes[sm].castShadow = shOn;
+        }
 
         // Passenger riding inside a car!
         if (d.rideDriverId) {
@@ -540,16 +592,34 @@
           }
         }
 
-        // Smooth interpolation for walking or driving remote players
-        r.x += (d.x - r.x) * k;
-        r.y += (d.y - r.y) * k;
-        r.z += (d.z - r.z) * k;
-        r.yaw = lerpAngle(r.yaw, d.yaw || 0, k);
+        // Smooth exponential interpolation + capped velocity dead-reckoning (zero teleport stutter!)
+        var lead = Math.min(0.16, Math.max(0, (nowMs - (r.lastNetAt || nowMs)) / 1000));
+        var tx = d.x + (r.netVx || 0) * lead;
+        var tz = d.z + (r.netVz || 0) * lead;
+        var jumpDistSq = (tx - r.x) * (tx - r.x) + (tz - r.z) * (tz - r.z);
+        if (jumpDistSq > 28 * 28) {
+          r.x = d.x; r.y = d.y; r.z = d.z; r.yaw = d.yaw || 0;
+        } else {
+          r.x += (tx - r.x) * k;
+          r.y += (d.y - r.y) * k;
+          r.z += (tz - r.z) * k;
+          r.yaw = lerpAngle(r.yaw, d.yaw || 0, k);
+        }
 
-        r.vx += ((d.vehX != null ? d.vehX : d.x) - r.vx) * k;
-        r.vy += ((d.vehY != null ? d.vehY : d.y) - r.vy) * k;
-        r.vz += ((d.vehZ != null ? d.vehZ : d.z) - r.vz) * k;
-        r.vyaw = lerpAngle(r.vyaw, d.vehYaw != null ? d.vehYaw : (d.yaw || 0), k);
+        var rawVx = d.vehX != null ? d.vehX : d.x;
+        var rawVy = d.vehY != null ? d.vehY : d.y;
+        var rawVz = d.vehZ != null ? d.vehZ : d.z;
+        var tvxP = rawVx + (r.netVvX || 0) * lead;
+        var tvzP = rawVz + (r.netVvZ || 0) * lead;
+        var vJumpSq = (tvxP - r.vx) * (tvxP - r.vx) + (tvzP - r.vz) * (tvzP - r.vz);
+        if (vJumpSq > 28 * 28) {
+          r.vx = rawVx; r.vy = rawVy; r.vz = rawVz; r.vyaw = d.vehYaw != null ? d.vehYaw : (d.yaw || 0);
+        } else {
+          r.vx += (tvxP - r.vx) * k;
+          r.vy += (rawVy - r.vy) * k;
+          r.vz += (tvzP - r.vz) * k;
+          r.vyaw = lerpAngle(r.vyaw, d.vehYaw != null ? d.vehYaw : (d.yaw || 0), k);
+        }
 
         if (d.driving) {
           var isBike = d.vehicleKind === 'bike';

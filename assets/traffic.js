@@ -30,8 +30,8 @@
     var tireMat = new THREE.MeshStandardMaterial({ color: 0x151618, roughness: 0.94 });
     var glassMat = new THREE.MeshPhysicalMaterial({ color: 0x14222f, roughness: 0.08, metalness: 0.45, clearcoat: 1.0, transparent: true, opacity: 0.88 });
     var chromeMat = new THREE.MeshStandardMaterial({ color: 0xd0d6de, roughness: 0.22, metalness: 0.88 });
-    var headMat = new THREE.MeshBasicMaterial({ color: 0xfff0c4 });
-    var tailMat = new THREE.MeshBasicMaterial({ color: 0xdc2626 });
+    var headMat = new THREE.MeshStandardMaterial({ color: 0xfff4d6, emissive: 0xffe4a3, emissiveIntensity: 1.55, roughness: 0.15 });
+    var tailMat = new THREE.MeshStandardMaterial({ color: 0x7f1d1d, emissive: 0xef4444, emissiveIntensity: 1.25, roughness: 0.20 });
     var brokenLampMat = new THREE.MeshStandardMaterial({ color: 0x1e2024, roughness: 0.9 });
     var plateMat = new THREE.MeshStandardMaterial({ color: 0xe2e8f0, roughness: 0.5 });
     var crackMat = new THREE.MeshBasicMaterial({ color: 0xe2e8f0, transparent: true, opacity: 0.72, side: THREE.DoubleSide });
@@ -136,10 +136,11 @@
 
       var paintMat = new THREE.MeshPhysicalMaterial({
         color: isPolice ? 0x0f1f3d : color,
-        metalness: isPolice ? 0.45 : 0.52,
-        roughness: 0.24,
-        clearcoat: 0.88,
-        clearcoatRoughness: 0.12,
+        metalness: isPolice ? 0.48 : 0.56,
+        roughness: 0.22,
+        clearcoat: 1.0,
+        clearcoatRoughness: 0.09,
+        envMapIntensity: 1.28,
       });
 
       var shell = new THREE.Mesh(geo, paintMat);
@@ -906,9 +907,18 @@
     function syncCarDamageVisuals(v) {
       if (!v || v.kind !== 'car') return;
       if (v.crackMesh) v.crackMesh.visible = (v.damage || 0) >= 38;
-      if (v.hlMatL) v.hlMatL.color.setHex(v.hlBrokenL ? 0x1e2024 : 0xfff0c4);
-      if (v.hlMatR) v.hlMatR.color.setHex(v.hlBrokenR ? 0x1e2024 : 0xfff0c4);
-      if (v.tlMat) v.tlMat.color.setHex(v.tlBroken ? 0x261010 : 0xdc2626);
+      if (v.hlMatL) {
+        v.hlMatL.color.setHex(v.hlBrokenL ? 0x1e2024 : 0xfff4d6);
+        if (v.hlMatL.emissive) v.hlMatL.emissiveIntensity = v.hlBrokenL ? 0.0 : 1.55;
+      }
+      if (v.hlMatR) {
+        v.hlMatR.color.setHex(v.hlBrokenR ? 0x1e2024 : 0xfff4d6);
+        if (v.hlMatR.emissive) v.hlMatR.emissiveIntensity = v.hlBrokenR ? 0.0 : 1.55;
+      }
+      if (v.tlMat) {
+        v.tlMat.color.setHex(v.tlBroken ? 0x261010 : 0x7f1d1d);
+        if (v.tlMat.emissive) v.tlMat.emissiveIntensity = v.tlBroken ? 0.0 : 1.25;
+      }
       if (v.wheels && v.wheels.length >= 2) {
         var bwY = v.baseWheelY || 0.30;
         var flatY = bwY * 0.74;
@@ -1049,10 +1059,10 @@
       var shirtHex = pick(isChild ? [0xef4444, 0xf59e0b, 0x3b82f6, 0x22c55e, 0xec4899] : shirtPalette);
       var pantsHex = pick(pantsPalette);
       var hairHex = pick([0x1c1512, 0x3d281a, 0x5c3e26, 0x0f0e0d]);
-      var skin = new THREE.MeshStandardMaterial({ color: skinHex, roughness: 0.68 });
-      var shirt = new THREE.MeshStandardMaterial({ color: shirtHex, roughness: 0.85 });
-      var pants = new THREE.MeshStandardMaterial({ color: pantsHex, roughness: 0.9 });
-      var hair = new THREE.MeshStandardMaterial({ color: hairHex, roughness: 0.92 });
+      var skin = new THREE.MeshStandardMaterial({ color: skinHex, roughness: 0.74, metalness: 0.0 });
+      var shirt = new THREE.MeshStandardMaterial({ color: shirtHex, roughness: 0.88, metalness: 0.0 });
+      var pants = new THREE.MeshStandardMaterial({ color: pantsHex, roughness: 0.92, metalness: 0.0 });
+      var hair = new THREE.MeshStandardMaterial({ color: hairHex, roughness: 0.94, metalness: 0.0 });
 
       var chest = new THREE.Mesh(new THREE.BoxGeometry(0.36, 0.48, 0.22), shirt);
       chest.position.y = 1.18; chest.castShadow = true; rig.add(chest);
@@ -1709,13 +1719,131 @@
       };
     }
 
+    var beachExtras = []; // vendors, soccer match, footvolley match, dog walkers on leashes
+
+    function buildBeachUmbrella(x, z, colorA, colorB) {
+      var ug = new THREE.Group();
+      var pole = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.04, 0.045, 2.35, 6),
+        new THREE.MeshStandardMaterial({ color: 0xe5e7eb, roughness: 0.4, metalness: 0.5 })
+      );
+      pole.position.y = 1.17; pole.castShadow = true; ug.add(pole);
+      var canopyGeo = new THREE.ConeGeometry(1.55, 0.52, 8);
+      var canopy = new THREE.Mesh(
+        canopyGeo,
+        new THREE.MeshStandardMaterial({ color: colorA, roughness: 0.85, side: THREE.DoubleSide })
+      );
+      canopy.position.y = 2.28; canopy.castShadow = true; ug.add(canopy);
+      // Striped alternating panels for vibrant beach look
+      var ring = new THREE.Mesh(
+        new THREE.ConeGeometry(1.56, 0.525, 4),
+        new THREE.MeshStandardMaterial({ color: colorB, roughness: 0.85, side: THREE.DoubleSide })
+      );
+      ring.position.y = 2.285; ring.rotation.y = Math.PI / 4; ug.add(ring);
+      // Beach chair + cooler beside umbrella
+      var chairMat = new THREE.MeshStandardMaterial({ color: colorB, roughness: 0.8 });
+      var chair = new THREE.Mesh(new THREE.BoxGeometry(0.62, 0.10, 1.35), chairMat);
+      chair.position.set(0.65, 0.24, 0.15); chair.rotation.x = -0.18; ug.add(chair);
+      var back = new THREE.Mesh(new THREE.BoxGeometry(0.62, 0.58, 0.08), chairMat);
+      back.position.set(0.65, 0.52, 0.68); back.rotation.x = -0.52; ug.add(back);
+      var cooler = new THREE.Mesh(
+        new THREE.BoxGeometry(0.46, 0.34, 0.32),
+        new THREE.MeshStandardMaterial({ color: 0x0284c7, roughness: 0.45 })
+      );
+      cooler.position.set(-0.62, 0.17, 0.15); ug.add(cooler);
+      ug.position.set(x, -0.05, z);
+      root.add(ug);
+      return ug;
+    }
+
+    function buildSandCastle(x, z) {
+      var cg = new THREE.Group();
+      var sMat = new THREE.MeshStandardMaterial({ color: 0xd4b26f, roughness: 0.96 });
+      var base = new THREE.Mesh(new THREE.BoxGeometry(0.75, 0.22, 0.75), sMat);
+      base.position.y = 0.11; cg.add(base);
+      [[-0.28, -0.28], [0.28, -0.28], [-0.28, 0.28], [0.28, 0.28]].forEach(function (p) {
+        var t = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.13, 0.42, 7), sMat);
+        t.position.set(p[0], 0.21, p[1]); cg.add(t);
+        var cap = new THREE.Mesh(new THREE.ConeGeometry(0.12, 0.16, 7), sMat);
+        cap.position.set(p[0], 0.48, p[1]); cg.add(cap);
+      });
+      var flagPole = new THREE.Mesh(new THREE.CylinderGeometry(0.012, 0.012, 0.34, 4), darkMat);
+      flagPole.position.set(0, 0.38, 0); cg.add(flagPole);
+      var flag = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.10, 0.01), new THREE.MeshStandardMaterial({ color: 0xef4444 }));
+      flag.position.set(0.08, 0.49, 0); cg.add(flag);
+      cg.position.set(x, -0.08, z);
+      root.add(cg);
+    }
+
+    function makeSimpleBeachPlayer(jerseyHex, shortsHex, x, z) {
+      var g = new THREE.Group();
+      var rig = new THREE.Group(); g.add(rig);
+      var skin = new THREE.MeshStandardMaterial({ color: pick(skinPalette), roughness: 0.68 });
+      var shirt = new THREE.MeshStandardMaterial({ color: jerseyHex, roughness: 0.82 });
+      var shorts = new THREE.MeshStandardMaterial({ color: shortsHex, roughness: 0.85 });
+      var hair = new THREE.MeshStandardMaterial({ color: pick([0x1c1512, 0x3d281a, 0x0f0e0d, 0x6b4728]), roughness: 0.92 });
+      var chest = new THREE.Mesh(new THREE.BoxGeometry(0.35, 0.46, 0.21), shirt);
+      chest.position.y = 1.18; chest.castShadow = true; rig.add(chest);
+      var head = new THREE.Mesh(new THREE.SphereGeometry(0.128, 9, 7), skin);
+      head.position.y = 1.56; head.castShadow = true; rig.add(head);
+      var hairC = new THREE.Mesh(new THREE.SphereGeometry(0.135, 9, 5, 0, Math.PI * 2, 0, Math.PI * 0.56), hair);
+      hairC.position.y = 1.58; rig.add(hairC);
+      var arms = [], legs = [];
+      for (var s = -1; s <= 1; s += 2) {
+        var ap = new THREE.Group(); ap.position.set(s * 0.22, 1.37, 0);
+        var am = new THREE.Mesh(new THREE.BoxGeometry(0.095, 0.45, 0.095), skin);
+        am.position.y = -0.21; ap.add(am); rig.add(ap); arms.push(ap);
+        var lp = new THREE.Group(); lp.position.set(s * 0.10, 0.90, 0);
+        var lmTop = new THREE.Mesh(new THREE.BoxGeometry(0.115, 0.34, 0.12), shorts);
+        lmTop.position.y = -0.17; lp.add(lmTop);
+        var lmLow = new THREE.Mesh(new THREE.BoxGeometry(0.095, 0.48, 0.10), skin);
+        lmLow.position.y = -0.58; lmLow.castShadow = true; lp.add(lmLow);
+        rig.add(lp); legs.push(lp);
+      }
+      g.position.set(x, -0.05, z);
+      root.add(g);
+      return { g: g, rig: rig, arms: arms, legs: legs, homeX: x, homeZ: z, x: x, z: z, phase: Math.random() * 6.28 };
+    }
+
+    function makeDogMesh(coatHex) {
+      var dg = new THREE.Group();
+      var coat = new THREE.MeshStandardMaterial({ color: coatHex, roughness: 0.90 });
+      var noseMat = new THREE.MeshStandardMaterial({ color: 0x161618, roughness: 0.4 });
+      var collarMat = new THREE.MeshStandardMaterial({ color: 0xdc2626, roughness: 0.45 });
+      var body = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.22, 0.56), coat);
+      body.position.set(0, 0.36, 0); body.castShadow = true; dg.add(body);
+      var collar = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.06, 0.08), collarMat);
+      collar.position.set(0, 0.43, -0.24); dg.add(collar);
+      var head = new THREE.Mesh(new THREE.BoxGeometry(0.20, 0.18, 0.22), coat);
+      head.position.set(0, 0.48, -0.34); dg.add(head);
+      var snout = new THREE.Mesh(new THREE.BoxGeometry(0.11, 0.09, 0.14), coat);
+      snout.position.set(0, 0.45, -0.48); dg.add(snout);
+      var nose = new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.04, 0.03), noseMat);
+      nose.position.set(0, 0.47, -0.55); dg.add(nose);
+      for (var es = -1; es <= 1; es += 2) {
+        var ear = new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.12, 0.08), coat);
+        ear.position.set(es * 0.11, 0.49, -0.30); dg.add(ear);
+      }
+      var tail = new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.05, 0.24), coat);
+      tail.position.set(0, 0.44, 0.34); tail.rotation.x = 0.55; dg.add(tail);
+      var dLegs = [];
+      [[-0.08, -0.20], [0.08, -0.20], [-0.08, 0.20], [0.08, 0.20]].forEach(function (p) {
+        var lp = new THREE.Group(); lp.position.set(p[0], 0.28, p[1]);
+        var lm = new THREE.Mesh(new THREE.BoxGeometry(0.065, 0.28, 0.065), coat);
+        lm.position.y = -0.14; lp.add(lm); dg.add(lp); dLegs.push(lp);
+      });
+      root.add(dg);
+      return { g: dg, legs: dLegs, tail: tail };
+    }
+
     function spawnBeachCrowd() {
       // Main City East Beach (x=108..126 sand, 128..140 shallow surf) & City 2 West Beach (x=214..232 sand, 200..212 surf)
       var specs = [
         // Main City East Beach — South of bridge (z > 14) & North of bridge (z < -12)
         ['bikiniSun', 114, 24], ['bikiniSun', 116, -24], ['bikiniSun', 118, 42],
+        ['bikiniSun', 113, 34], ['bikiniSun', 114, -34], ['bikiniSun', 119, 68],
         ['bikiniSwim', 132, 20], ['bikiniSwim', 135, 34], ['bikiniSwim', 133, -22], ['bikiniSwim', 136, -38],
-        ['kidPlay', 120, 18], ['kidPlay', 123, 29], ['kidPlay', 121, -28],
+        ['kidPlay', 120, 18], ['kidPlay', 123, 29], ['kidPlay', 121, -28], ['kidPlay', 122, 40], ['kidPlay', 119, -40],
         // Second City (Praia Nova) West Beach
         ['bikiniSun', 222, 24], ['bikiniSun', 220, -26],
         ['bikiniSwim', 206, 22], ['bikiniSwim', 204, -22],
@@ -1723,6 +1851,131 @@
       ];
       for (var i = 0; i < specs.length; i++) {
         beachNpcs.push(makeBeachNpc(specs[i][0], specs[i][1], specs[i][2]));
+      }
+
+      // Beach umbrellas + chairs + coolers over sunbathers & lounging spots!
+      var umbSpecs = [
+        [113.5, 22.8, 0xef4444, 0xf8fafc],
+        [115.5, -25.2, 0x0ea5e9, 0xfacc15],
+        [117.5, 40.8, 0x10b981, 0xf8fafc],
+        [112.5, 32.8, 0xf97316, 0xfffbeb],
+        [113.5, -35.2, 0x8b5cf6, 0xf8fafc],
+        [118.5, 66.8, 0xec4899, 0xfef08a],
+        [221.5, 22.8, 0x0ea5e9, 0xf8fafc],
+        [219.5, -27.2, 0xef4444, 0xfacc15],
+      ];
+      for (var u = 0; u < umbSpecs.length; u++) {
+        buildBeachUmbrella(umbSpecs[u][0], umbSpecs[u][1], umbSpecs[u][2], umbSpecs[u][3]);
+      }
+
+      // Sandcastles right next to the playing kids!
+      buildSandCastle(121.4, 19.2);
+      buildSandCastle(122.4, -27.0);
+      buildSandCastle(120.8, 39.2);
+      buildSandCastle(217.2, 19.5);
+
+      // 1) Beach Vendors (Ambulantes com caixa térmica / isopor e chapéu de palha!)
+      var vendorDefs = [
+        { x: 112.0, zMin: 18, zMax: 74, dir: 1, spd: 1.15 },
+        { x: 112.5, zMin: -72, zMax: -18, dir: -1, spd: 1.08 },
+        { x: 224.0, zMin: -44, zMax: 44, dir: 1, spd: 1.05 },
+      ];
+      for (var vd = 0; vd < vendorDefs.length; vd++) {
+        var vf = vendorDefs[vd];
+        var vObj = makeSimpleBeachPlayer(0xf8fafc, 0x0284c7, vf.x, (vf.zMin + vf.zMax) * 0.5);
+        var hat = new THREE.Mesh(
+          new THREE.CylinderGeometry(0.24, 0.30, 0.06, 10),
+          new THREE.MeshStandardMaterial({ color: 0xe6c178, roughness: 0.92 })
+        );
+        hat.position.set(0, 1.68, 0); vObj.rig.add(hat);
+        var hatTop = new THREE.Mesh(
+          new THREE.CylinderGeometry(0.13, 0.16, 0.12, 8),
+          new THREE.MeshStandardMaterial({ color: 0xd9a84f, roughness: 0.92 })
+        );
+        hatTop.position.set(0, 1.75, 0); vObj.rig.add(hatTop);
+        var box = new THREE.Mesh(
+          new THREE.BoxGeometry(0.46, 0.34, 0.32),
+          new THREE.MeshStandardMaterial({ color: vd % 2 === 0 ? 0xe5e7eb : 0xef4444, roughness: 0.45 })
+        );
+        box.position.set(-0.34, 0.96, -0.05); vObj.rig.add(box);
+        beachExtras.push({ kind: 'vendor', actor: vObj, x: vf.x, z: (vf.zMin + vf.zMax) * 0.5, zMin: vf.zMin, zMax: vf.zMax, dir: vf.dir, spd: vf.spd, phase: vd * 2.1 });
+      }
+
+      // 2) Beach Soccer Match (Futebol de areia: 4 jogadores + 2 gols + bola!)
+      var socCX = 115.5, socCZ = 54.0;
+      var goalMat = new THREE.MeshStandardMaterial({ color: 0xf8fafc, roughness: 0.5 });
+      [-6.2, 6.2].forEach(function (gzOff) {
+        var gg = new THREE.Group();
+        var postL = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.05, 1.75, 6), goalMat);
+        postL.position.set(-1.6, 0.87, 0); gg.add(postL);
+        var postR = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.05, 1.75, 6), goalMat);
+        postR.position.set(1.6, 0.87, 0); gg.add(postR);
+        var bar = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.05, 3.25, 6), goalMat);
+        bar.rotation.z = Math.PI / 2; bar.position.set(0, 1.75, 0); gg.add(bar);
+        gg.position.set(socCX, -0.05, socCZ + gzOff);
+        root.add(gg);
+      });
+      var soccerBall = new THREE.Mesh(
+        new THREE.SphereGeometry(0.18, 10, 8),
+        new THREE.MeshStandardMaterial({ color: 0xf8fafc, roughness: 0.4 })
+      );
+      root.add(soccerBall);
+      var socPlayers = [
+        makeSimpleBeachPlayer(0xdc2626, 0x1e293b, socCX - 1.6, socCZ - 3.6),
+        makeSimpleBeachPlayer(0xdc2626, 0x1e293b, socCX + 1.8, socCZ + 0.4),
+        makeSimpleBeachPlayer(0x2563eb, 0xf8fafc, socCX + 1.6, socCZ + 3.6),
+        makeSimpleBeachPlayer(0x2563eb, 0xf8fafc, socCX - 1.8, socCZ - 0.4),
+      ];
+      beachExtras.push({ kind: 'soccer', players: socPlayers, ball: soccerBall, cx: socCX, cz: socCZ, t: 0, idx: 0, fromX: socCX, fromZ: socCZ, toX: socCX + 1.6, toZ: socCZ + 3.6 });
+
+      // 3) Footvolley Match (Futevôlei: rede + 2v2 jogadores + bola voando sobre a rede!)
+      var fvCX = 115.5, fvCZ = -50.0;
+      var netPoleMat = new THREE.MeshStandardMaterial({ color: 0x8a613b, roughness: 0.88 });
+      [-3.4, 3.4].forEach(function (nxOff) {
+        var np = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.06, 2.35, 6), netPoleMat);
+        np.position.set(fvCX + nxOff, 1.12, fvCZ); np.castShadow = true; root.add(np);
+      });
+      var netMesh = new THREE.Mesh(
+        new THREE.PlaneGeometry(6.8, 0.92),
+        new THREE.MeshStandardMaterial({ color: 0xe5e7eb, transparent: true, opacity: 0.52, side: THREE.DoubleSide })
+      );
+      netMesh.position.set(fvCX, 1.78, fvCZ);
+      root.add(netMesh);
+      var fvBall = new THREE.Mesh(
+        new THREE.SphereGeometry(0.16, 10, 8),
+        new THREE.MeshStandardMaterial({ color: 0xfacc15, roughness: 0.4 })
+      );
+      root.add(fvBall);
+      var fvPlayers = [
+        makeSimpleBeachPlayer(0xfacc15, 0x1e3a8a, fvCX - 1.5, fvCZ - 2.6),
+        makeSimpleBeachPlayer(0xfacc15, 0x1e3a8a, fvCX + 1.5, fvCZ - 2.3),
+        makeSimpleBeachPlayer(0x16a34a, 0xf8fafc, fvCX - 1.5, fvCZ + 2.6),
+        makeSimpleBeachPlayer(0x16a34a, 0xf8fafc, fvCX + 1.5, fvCZ + 2.3),
+      ];
+      beachExtras.push({ kind: 'footvolley', players: fvPlayers, ball: fvBall, cx: fvCX, cz: fvCZ, t: 0, idx: 0, nextIdx: 2 });
+
+      // 4) People walking dogs on leashes along the boardwalk (orla!)
+      var dogWalkDefs = [
+        { x: 104.2, zMin: 16, zMax: 84, dir: 1, spd: 1.45, shirt: 0xec4899, coat: 0xc28a49 },
+        { x: 104.4, zMin: -82, zMax: -16, dir: -1, spd: 1.32, shirt: 0x22c55e, coat: 0x3f2e22 },
+        { x: 235.8, zMin: -52, zMax: 52, dir: 1, spd: 1.38, shirt: 0x38bdf8, coat: 0xe5d5be },
+      ];
+      var leashMat = new THREE.LineBasicMaterial({ color: 0x1f2937 });
+      for (var dw = 0; dw < dogWalkDefs.length; dw++) {
+        var wd = dogWalkDefs[dw];
+        var z0 = (wd.zMin + wd.zMax) * 0.5;
+        var person = makeSimpleBeachPlayer(wd.shirt, 0x1e293b, wd.x, z0);
+        var dog = makeDogMesh(wd.coat);
+        var leashGeo = new THREE.BufferGeometry().setFromPoints([
+          new THREE.Vector3(0, 0, 0), new THREE.Vector3(0, 0, 0),
+        ]);
+        var leashLine = new THREE.Line(leashGeo, leashMat);
+        leashLine.frustumCulled = false;
+        root.add(leashLine);
+        beachExtras.push({
+          kind: 'dogWalker', person: person, dog: dog, leash: leashLine,
+          x: wd.x, z: z0, zMin: wd.zMin, zMax: wd.zMax, dir: wd.dir, spd: wd.spd, phase: dw * 1.7,
+        });
       }
     }
 
@@ -2006,7 +2259,23 @@
       if (sound && sound.playBikeCrash) sound.playBikeCrash();
     }
 
+    function applyShadowLod(actor, obj, active) {
+      if (actor._shOn === active || !obj) return;
+      actor._shOn = active;
+      if (!actor._shMeshes) {
+        actor._shMeshes = [];
+        obj.traverse(function (ch) {
+          if (ch.isMesh && ch.castShadow) actor._shMeshes.push(ch);
+        });
+      }
+      for (var sm = 0; sm < actor._shMeshes.length; sm++) {
+        actor._shMeshes[sm].castShadow = active;
+      }
+    }
+
+    var lastWorld = null;
     function update(dt, focusX, focusZ, focusYaw, focusSpeed, playerPos, mechState, world, fx, sound) {
+      if (world) lastWorld = world;
       if (world && world.getGasStations) syncAttendants(world.getGasStations());
       if (world && world.getHomes) {
         var curHomes = world.getHomes();
@@ -2121,9 +2390,13 @@
       }
 
       var closestPoliceD = 999;
+      var vehLodSq = 38 * 38;
+      var pedLodSq = 32 * 32;
       for (var i = 0; i < vehicles.length; i++) {
         var v = vehicles[i];
         if (v.playerDriven) continue;
+        var vdx = v.x - focusX, vdz = v.z - focusZ;
+        applyShadowLod(v, v.g, (vdx * vdx + vdz * vdz) < vehLodSq);
 
         // Police flashing roof lightbar strobe (subtle idle pulse, intense strobe when chasing!)
         if (v.isPolice && v.redLampMat && v.blueLampMat) {
@@ -2501,6 +2774,8 @@
         var pd = peds[p];
         if (pd.carried) { pd.g.visible = false; continue; }
         pd.g.visible = true;
+        var pdx = pd.x - focusX, pdz = pd.z - focusZ;
+        applyShadowLod(pd, pd.g, (pdx * pdx + pdz * pdz) < pedLodSq);
 
         if (!pd.fallen && !pd.home && (Math.abs(pd.x - focusX) > 96 || Math.abs(pd.z - focusZ) > 96)) {
           placePedOnSidewalk(pd, focusX, focusZ, focusYaw, focusSpeed, false);
@@ -2635,6 +2910,110 @@
           var gyS = world.groundY(bn.homeX, bn.homeZ);
           bn.g.position.set(bn.homeX, gyS, bn.homeZ);
           bn.g.rotation.y = bn.homeX < 160 ? -Math.PI / 2 : Math.PI / 2;
+        }
+      }
+
+      // Animate Beach Vendors, Soccer Match, Footvolley Rally & Dog Walkers on Leashes!
+      for (var exi = 0; exi < beachExtras.length; exi++) {
+        var ex = beachExtras[exi];
+        if (ex.kind === 'vendor') {
+          ex.z += ex.dir * ex.spd * dt;
+          if (ex.z > ex.zMax) { ex.z = ex.zMax; ex.dir = -1; }
+          if (ex.z < ex.zMin) { ex.z = ex.zMin; ex.dir = 1; }
+          ex.phase += dt * 4.8;
+          var vgy = world.groundY(ex.x, ex.z);
+          var va = ex.actor;
+          va.g.position.set(ex.x, vgy, ex.z);
+          va.g.rotation.y = ex.dir > 0 ? Math.PI : 0;
+          var vsw = Math.sin(ex.phase) * 0.42;
+          va.legs[0].rotation.x = vsw; va.legs[1].rotation.x = -vsw;
+          va.arms[0].rotation.x = -0.35; // holding cooler strap
+          va.arms[1].rotation.x = 1.6 + Math.sin(ex.phase * 1.3) * 0.25; // waving to sell!
+        } else if (ex.kind === 'soccer') {
+          ex.t += dt * 0.85;
+          if (ex.t >= 1.0) {
+            ex.t = 0;
+            var prevP = ex.players[ex.idx];
+            ex.fromX = prevP.homeX; ex.fromZ = prevP.homeZ;
+            ex.idx = (ex.idx + 1 + Math.floor(Math.random() * 3)) % ex.players.length;
+            var nextP = ex.players[ex.idx];
+            ex.toX = nextP.homeX + (Math.random() - 0.5) * 0.8;
+            ex.toZ = nextP.homeZ + (Math.random() - 0.5) * 0.8;
+          }
+          var bxS = ex.fromX + (ex.toX - ex.fromX) * ex.t;
+          var bzS = ex.fromZ + (ex.toZ - ex.fromZ) * ex.t;
+          var bgyS = world.groundY(bxS, bzS);
+          ex.ball.position.set(bxS, bgyS + 0.18 + Math.sin(ex.t * Math.PI) * 0.65, bzS);
+          for (var sp = 0; sp < ex.players.length; sp++) {
+            var plS = ex.players[sp];
+            plS.phase += dt * 6.2;
+            var dxB = bxS - plS.homeX, dzB = bzS - plS.homeZ;
+            var pull = sp === ex.idx ? 0.55 : 0.22;
+            plS.x = plS.homeX + dxB * pull;
+            plS.z = plS.homeZ + dzB * pull;
+            plS.g.position.set(plS.x, world.groundY(plS.x, plS.z), plS.z);
+            plS.g.rotation.y = Math.atan2(-(bxS - plS.x), -(bzS - plS.z));
+            var ssw = Math.sin(plS.phase) * 0.52;
+            plS.legs[0].rotation.x = sp === ex.idx && ex.t > 0.82 ? -0.95 : ssw;
+            plS.legs[1].rotation.x = -ssw;
+            plS.arms[0].rotation.x = -ssw * 0.6; plS.arms[1].rotation.x = ssw * 0.6;
+          }
+        } else if (ex.kind === 'footvolley') {
+          ex.t += dt * 0.68;
+          if (ex.t >= 1.0) {
+            ex.t = 0;
+            ex.idx = ex.nextIdx;
+            // Alternate across the net!
+            ex.nextIdx = ex.idx < 2 ? (2 + Math.floor(Math.random() * 2)) : Math.floor(Math.random() * 2);
+          }
+          var fpA = ex.players[ex.idx], fpB = ex.players[ex.nextIdx];
+          var fxP = fpA.homeX + (fpB.homeX - fpA.homeX) * ex.t;
+          var fzP = fpA.homeZ + (fpB.homeZ - fpA.homeZ) * ex.t;
+          var arcY = 1.15 + Math.sin(ex.t * Math.PI) * 2.55;
+          ex.ball.position.set(fxP, world.groundY(fxP, fzP) + arcY, fzP);
+          for (var fp = 0; fp < ex.players.length; fp++) {
+            var pF = ex.players[fp];
+            pF.phase += dt * 4.2;
+            var jumpF = (fp === ex.nextIdx && ex.t > 0.72) ? Math.sin(((ex.t - 0.72) / 0.28) * Math.PI) * 0.42 : 0;
+            pF.g.position.set(pF.homeX, world.groundY(pF.homeX, pF.homeZ) + jumpF, pF.homeZ);
+            pF.g.rotation.y = fp < 2 ? Math.PI : 0;
+            var ready = Math.sin(pF.phase) * 0.14;
+            pF.arms[0].rotation.x = 0.25 + ready; pF.arms[1].rotation.x = 0.25 - ready;
+            pF.legs[0].rotation.x = jumpF > 0.08 ? -0.85 : ready * 0.6;
+            pF.legs[1].rotation.x = jumpF > 0.08 ? 0.35 : -ready * 0.6;
+          }
+        } else if (ex.kind === 'dogWalker') {
+          ex.z += ex.dir * ex.spd * dt;
+          if (ex.z > ex.zMax) { ex.z = ex.zMax; ex.dir = -1; }
+          if (ex.z < ex.zMin) { ex.z = ex.zMin; ex.dir = 1; }
+          ex.phase += dt * 6.0;
+          var wgy = world.groundY(ex.x, ex.z);
+          var wpD = ex.person;
+          wpD.g.position.set(ex.x, wgy, ex.z);
+          wpD.g.rotation.y = ex.dir > 0 ? Math.PI : 0;
+          var wsw = Math.sin(ex.phase) * 0.42;
+          wpD.legs[0].rotation.x = wsw; wpD.legs[1].rotation.x = -wsw;
+          wpD.arms[0].rotation.x = -wsw * 0.6; wpD.arms[1].rotation.x = 0.48;
+          // Dog trots slightly ahead and to the right on a visible leash!
+          var dogX = ex.x + 0.58;
+          var dogZ = ex.z + ex.dir * 1.15;
+          var dgy = world.groundY(dogX, dogZ);
+          ex.dog.g.position.set(dogX, dgy, dogZ);
+          ex.dog.g.rotation.y = ex.dir > 0 ? Math.PI : 0;
+          var dsw = Math.sin(ex.phase * 1.8) * 0.55;
+          ex.dog.legs[0].rotation.x = dsw; ex.dog.legs[3].rotation.x = dsw;
+          ex.dog.legs[1].rotation.x = -dsw; ex.dog.legs[2].rotation.x = -dsw;
+          ex.dog.tail.rotation.z = Math.sin(ex.phase * 3.1) * 0.45;
+          // Update taut leash line vertices connecting walker's hand to dog's collar!
+          var lAttr = ex.leash.geometry.attributes.position;
+          var la = lAttr.array;
+          la[0] = ex.x + (ex.dir > 0 ? -0.22 : 0.22);
+          la[1] = wgy + 0.96;
+          la[2] = ex.z + ex.dir * 0.14;
+          la[3] = dogX;
+          la[4] = dgy + 0.44;
+          la[5] = dogZ - ex.dir * 0.24;
+          lAttr.needsUpdate = true;
         }
       }
 
@@ -3017,7 +3396,10 @@
           rz += sat.nz * sat.pen * pushSelf;
           v.x -= sat.nx * sat.pen * pushOther;
           v.z -= sat.nz * sat.pen * pushOther;
-          if (!v.parked) v.g.position.set(v.x, world.groundY(v.x, v.z), v.z);
+          if (!v.parked) {
+            var vgy = (lastWorld && lastWorld.groundY) ? lastWorld.groundY(v.x, v.z) : v.g.position.y;
+            v.g.position.set(v.x, vgy, v.z);
+          }
           if (absSp > 3.2) {
             v.curSpeed = 0;
             // Apply real damage to struck NPC car too (broken lights, dents, smoke)!

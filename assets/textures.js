@@ -38,52 +38,82 @@
     const ctx = c.getContext('2d');
     const r = makeCanvas(s, s);
     const rctx = r.getContext('2d');
+    const b = makeCanvas(s, s);
+    const bctx = b.getContext('2d');
     const img = ctx.createImageData(s, s);
     const rimg = rctx.createImageData(s, s);
+    const bimg = bctx.createImageData(s, s);
 
     for (let y = 0; y < s; y++) {
+      // Subtle longitudinal tire wear bands (darkened, slightly smoother)
+      const u = xBand(y, s);
       for (let x = 0; x < s; x++) {
         const g1 = hash2(x >> 2, y >> 2, 11);
         const g2 = hash2(x, y, 29);
         const macro = Math.sin(x * 0.025) * Math.cos(y * 0.021) * 0.5 + 0.5;
-        // Dark weathered asphalt (value ~30..58) so sunset light never washes it out!
-        const lum = Math.round(28 + macro * 13 + g1 * 12 + g2 * 10);
+        const puddleNoise = Math.sin(x * 0.017 + 1.1) * Math.sin(y * 0.019 - 0.7) * 0.5 + 0.5;
+        const dampSpot = puddleNoise > 0.74 ? Math.min(1, (puddleNoise - 0.74) / 0.16) : 0;
+        const wear = u * (0.5 + 0.5 * Math.sin(x * 0.012));
+        // Dark weathered asphalt (calibrated so ACES Filmic highlights never wash out)
+        const baseLum = 27 + macro * 12 + g1 * 11 + g2 * 10 - wear * 6 - dampSpot * 9;
+        const lum = Math.max(16, Math.min(82, Math.round(baseLum)));
         const i = (y * s + x) * 4;
         img.data[i] = lum;
         img.data[i + 1] = lum + 1;
-        img.data[i + 2] = lum + 3;
+        img.data[i + 2] = lum + 3 + Math.round(dampSpot * 3);
         img.data[i + 3] = 255;
 
-        const rv = Math.round(192 + g2 * 45 - macro * 20);
+        // Roughness: dry matte ~205..242 vs damp/worn slick ~62..135
+        const rv = Math.max(55, Math.min(248, Math.round(202 + g2 * 38 - macro * 18 - wear * 34 - dampSpot * 130)));
         rimg.data[i] = rv;
         rimg.data[i + 1] = rv;
         rimg.data[i + 2] = rv;
         rimg.data[i + 3] = 255;
+
+        // Micro-aggregate height / bump map (flattened inside damp puddle pools!)
+        const bv = Math.max(0, Math.min(255, Math.round(128 + (g1 - 0.5) * 70 + (g2 - 0.5) * 65 * (1 - dampSpot * 0.85))));
+        bimg.data[i] = bv;
+        bimg.data[i + 1] = bv;
+        bimg.data[i + 2] = bv;
+        bimg.data[i + 3] = 255;
       }
     }
     ctx.putImageData(img, 0, 0);
     rctx.putImageData(rimg, 0, 0);
+    bctx.putImageData(bimg, 0, 0);
 
-    // Subtle worn dark tar cracks
-    ctx.strokeStyle = 'rgba(12, 13, 16, 0.55)';
-    ctx.lineWidth = 1.5;
-    for (let k = 0; k < 5; k++) {
+    // Subtle worn dark tar micro-fissures (mirrored into bump map for real 3D groove shading)
+    ctx.strokeStyle = 'rgba(10, 11, 14, 0.58)';
+    ctx.lineWidth = 1.6;
+    bctx.strokeStyle = 'rgba(18, 18, 18, 0.80)';
+    bctx.lineWidth = 2.0;
+    for (let k = 0; k < 8; k++) {
       let cx = hash2(k, 1, 88) * s;
       let cy = hash2(k, 2, 88) * s;
-      ctx.beginPath();
-      ctx.moveTo(cx, cy);
-      for (let p = 0; p < 10; p++) {
-        cx += (hash2(k * 20 + p, 3, 88) - 0.5) * 32;
-        cy += (hash2(k * 20 + p, 4, 88) - 0.4) * 30;
+      ctx.beginPath(); ctx.moveTo(cx, cy);
+      bctx.beginPath(); bctx.moveTo(cx, cy);
+      for (let p = 0; p < 12; p++) {
+        cx += (hash2(k * 20 + p, 3, 88) - 0.5) * 30;
+        cy += (hash2(k * 20 + p, 4, 88) - 0.42) * 28;
         ctx.lineTo(cx, cy);
+        bctx.lineTo(cx, cy);
       }
       ctx.stroke();
+      bctx.stroke();
     }
 
     return {
       map: makeTex(c, 1, 1, true, aniso),
       roughnessMap: makeTex(r, 1, 1, false, aniso),
+      bumpMap: makeTex(b, 1, 1, false, aniso),
     };
+  }
+
+  function xBand(y, s) {
+    const ny = (y / s);
+    const d1 = Math.exp(-Math.pow((ny - 0.28) / 0.08, 2));
+    const d2 = Math.exp(-Math.pow((ny - 0.72) / 0.08, 2));
+    return Math.min(1, d1 + d2);
   }
 
   function makeConcrete(aniso, darker) {
@@ -92,9 +122,12 @@
     const ctx = c.getContext('2d');
     const r = makeCanvas(s, s);
     const rctx = r.getContext('2d');
+    const b = makeCanvas(s, s);
+    const bctx = b.getContext('2d');
     const img = ctx.createImageData(s, s);
     const rimg = rctx.createImageData(s, s);
-    const baseVal = darker ? 74 : 112;
+    const bimg = bctx.createImageData(s, s);
+    const baseVal = darker ? 72 : 110;
     const tiles = 4;
 
     for (let y = 0; y < s; y++) {
@@ -104,29 +137,38 @@
         const tu = ((x / s) * tiles) % 1;
         const col = Math.floor((x / s) * tiles);
         const edge = Math.min(tu, 1 - tu, tv, 1 - tv);
-        const joint = edge < 0.022 ? 0.58 : 0.85 + Math.min(1, edge / 0.14) * 0.15;
-        const tileShade = (hash2(col, row, 71) - 0.5) * 16;
-        const noise = (hash2(x >> 1, y >> 1, 53) - 0.5) * 18 + (hash2(x, y, 67) - 0.5) * 8;
-        const lum = Math.max(24, Math.min(180, Math.round((baseVal + tileShade + noise) * joint)));
+        // Strong joint AO darkening along recessed slab seams
+        const joint = edge < 0.020 ? 0.50 : 0.80 + Math.min(1, edge / 0.14) * 0.20;
+        const tileShade = (hash2(col, row, 71) - 0.5) * 18;
+        const noise = (hash2(x >> 1, y >> 1, 53) - 0.5) * 18 + (hash2(x, y, 67) - 0.5) * 9;
+        const lum = Math.max(22, Math.min(182, Math.round((baseVal + tileShade + noise) * joint)));
         const i = (y * s + x) * 4;
         img.data[i] = lum + 3;
         img.data[i + 1] = lum;
         img.data[i + 2] = lum - 4;
         img.data[i + 3] = 255;
 
-        const rv = edge < 0.022 ? 245 : Math.round(188 + (hash2(x, y, 91) - 0.5) * 36);
+        const rv = edge < 0.020 ? 248 : Math.round(182 + (hash2(x, y, 91) - 0.5) * 40);
         rimg.data[i] = rv;
         rimg.data[i + 1] = rv;
         rimg.data[i + 2] = rv;
         rimg.data[i + 3] = 255;
+
+        const bv = edge < 0.020 ? 28 : Math.max(60, Math.min(255, Math.round(170 + noise * 2.2)));
+        bimg.data[i] = bv;
+        bimg.data[i + 1] = bv;
+        bimg.data[i + 2] = bv;
+        bimg.data[i + 3] = 255;
       }
     }
     ctx.putImageData(img, 0, 0);
     rctx.putImageData(rimg, 0, 0);
+    bctx.putImageData(bimg, 0, 0);
 
     return {
       map: makeTex(c, 1, 1, true, aniso),
       roughnessMap: makeTex(r, 1, 1, false, aniso),
+      bumpMap: makeTex(b, 1, 1, false, aniso),
     };
   }
 
@@ -171,21 +213,53 @@
     const s = 256;
     const c = makeCanvas(s, s);
     const ctx = c.getContext('2d');
+    const b = makeCanvas(s, s);
+    const bctx = b.getContext('2d');
     const img = ctx.createImageData(s, s);
+    const bimg = bctx.createImageData(s, s);
     for (let y = 0; y < s; y++) {
       for (let x = 0; x < s; x++) {
         const m = Math.sin(x * 0.05) * Math.cos(y * 0.045) * 0.5 + 0.5;
+        const m2 = Math.sin(x * 0.13 + 0.8) * Math.cos(y * 0.11 - 0.4) * 0.5 + 0.5;
         const n = hash2(x, y, 707);
+        const dirt = (m * 0.65 + m2 * 0.35) < 0.24 ? 1 : 0;
         const i = (y * s + x) * 4;
-        const g = 58 + m * 24 + n * 18;
-        img.data[i] = Math.round(g * 0.72);
-        img.data[i + 1] = Math.round(g);
-        img.data[i + 2] = Math.round(g * 0.42);
+        const g = 54 + m * 24 + n * 20;
+        img.data[i] = dirt ? Math.round(g * 0.92) : Math.round(g * 0.66);
+        img.data[i + 1] = dirt ? Math.round(g * 0.72) : Math.round(g * 1.02);
+        img.data[i + 2] = dirt ? Math.round(g * 0.44) : Math.round(g * 0.38);
         img.data[i + 3] = 255;
+
+        const bv = Math.round(90 + n * 125 + (dirt ? -28 : 20));
+        bimg.data[i] = bv; bimg.data[i + 1] = bv; bimg.data[i + 2] = bv; bimg.data[i + 3] = 255;
       }
     }
     ctx.putImageData(img, 0, 0);
-    return makeTex(c, 1, 1, true, aniso);
+    bctx.putImageData(bimg, 0, 0);
+    return {
+      map: makeTex(c, 1, 1, true, aniso),
+      bumpMap: makeTex(b, 1, 1, false, aniso),
+    };
+  }
+
+  function makeWallBump(aniso) {
+    const s = 256;
+    const c = makeCanvas(s, s);
+    const ctx = c.getContext('2d');
+    const img = ctx.createImageData(s, s);
+    for (let y = 0; y < s; y++) {
+      const mortarY = (y % 24) < 3;
+      const offX = (Math.floor(y / 24) % 2) * 24;
+      for (let x = 0; x < s; x++) {
+        const mortarX = ((x + offX) % 48) < 3;
+        const n = hash2(x, y, 419);
+        const bv = (mortarX || mortarY) ? Math.round(45 + n * 28) : Math.round(165 + n * 65);
+        const i = (y * s + x) * 4;
+        img.data[i] = bv; img.data[i + 1] = bv; img.data[i + 2] = bv; img.data[i + 3] = 255;
+      }
+    }
+    ctx.putImageData(img, 0, 0);
+    return makeTex(c, 1, 1, false, aniso);
   }
 
   function makeLicensePlate(aniso) {
@@ -374,13 +448,16 @@
 
   window.UnoTex = {
     createAll: function (aniso) {
-      const a = Math.min(4, aniso || 2);
+      const a = Math.min(8, aniso || 4);
+      const grassPack = makeGrass(a);
       return {
         asphalt: makeAsphalt(a),
         concrete: makeConcrete(a, false),
         shopFloor: makeConcrete(a, true),
         roof: makeTileRoof(a),
-        grass: makeGrass(a),
+        grass: grassPack.map,
+        grassBump: grassPack.bumpMap,
+        wallBump: makeWallBump(a),
         wallBeige: makeBrickWall('#8d7863', a),
         wallWarm: makeBrickWall('#8b5f4c', a),
         wallBlueGrey: makeBrickWall('#5c6770', a),

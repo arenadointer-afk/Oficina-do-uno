@@ -44,12 +44,74 @@
   var camera = new THREE.PerspectiveCamera(60, window.innerWidth / window.innerHeight, 0.2, 320);
 
   // Build Textures, FX Pool, World, Living Traffic/NPCs, Fiat Uno-S & Mechanic
-  var maxAniso = isSoftwareGl ? 1 : Math.min(4, renderer.capabilities.getMaxAnisotropy() || 1);
+  var maxAniso = isSoftwareGl ? 1 : Math.min(8, renderer.capabilities.getMaxAnisotropy() || 1);
   var tex = window.UnoTex.createAll(maxAniso);
   var sound = window.UnoSound;
   var fx = window.createEffects(scene, tex);
   var world = window.buildWorld(scene, renderer, tex);
   var traffic = window.createTrafficSystem(scene, tex);
+
+  // === Lightweight HDR Post-Processing (Skipped on Software GL / Lite Mode) ===
+  var composer = null;
+  var bloomPass = null;
+  if (!isSoftwareGl && window.EffectComposer && window.RenderPass && window.UnrealBloomPass && window.ShaderPass && window.OutputPass) {
+    try {
+      var cw = window.innerWidth, ch = window.innerHeight;
+      composer = new window.EffectComposer(renderer);
+      composer.setPixelRatio(renderer.getPixelRatio());
+      composer.setSize(cw, ch);
+      composer.addPass(new window.RenderPass(scene, camera));
+      bloomPass = new window.UnrealBloomPass(
+        new THREE.Vector2(Math.max(1, Math.floor(cw / 2)), Math.max(1, Math.floor(ch / 2))),
+        0.22,
+        0.35,
+        0.95
+      );
+      composer.addPass(bloomPass);
+      var gradeShader = {
+        uniforms: {
+          tDiffuse: { value: null },
+          uContrast: { value: 1.045 },
+          uSaturation: { value: 1.08 },
+          uVignette: { value: 0.22 },
+        },
+        vertexShader: [
+          'varying vec2 vUv;',
+          'void main() {',
+          '  vUv = uv;',
+          '  gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);',
+          '}',
+        ].join('\n'),
+        fragmentShader: [
+          'uniform sampler2D tDiffuse;',
+          'uniform float uContrast;',
+          'uniform float uSaturation;',
+          'uniform float uVignette;',
+          'varying vec2 vUv;',
+          'void main() {',
+          '  vec4 texel = texture2D(tDiffuse, vUv);',
+          '  vec3 c = texel.rgb;',
+          '  float lum = dot(c, vec3(0.2126, 0.7152, 0.0722));',
+          '  // Subtle cinematic split-tone: cooler shadows, warm golden highlights',
+          '  vec3 shadowTint = vec3(0.96, 0.99, 1.04);',
+          '  vec3 highTint = vec3(1.03, 1.00, 0.95);',
+          '  c *= mix(shadowTint, highTint, smoothstep(0.15, 0.85, lum));',
+          '  c = (c - 0.18) * uContrast + 0.18;',
+          '  c = max(vec3(0.0), mix(vec3(lum), c, uSaturation));',
+          '  // Soft optical vignette',
+          '  vec2 dv = vUv - 0.5;',
+          '  float vig = 1.0 - dot(dv, dv) * uVignette * 2.1;',
+          '  gl_FragColor = vec4(c * vig, texel.a);',
+          '}',
+        ].join('\n'),
+      };
+      composer.addPass(new window.ShaderPass(gradeShader));
+      composer.addPass(new window.OutputPass());
+    } catch (_ppErr) {
+      composer = null;
+      bloomPass = null;
+    }
+  }
 
   var uno = window.createUnoS(scene, tex, -0.8, -3.5, -Math.PI * 0.16);
   var cockpit = window.createCockpit ? window.createCockpit(scene) : null;
@@ -75,6 +137,96 @@
     }
   }
   if (uno.loadGlb) uno.loadGlb(null, updateGlbStatus);
+
+  // Floating 3D directional arrow pointing to nearest dry shore while swimming
+  var shoreArrow = new THREE.Group();
+  var arrowShaftMat = new THREE.MeshStandardMaterial({
+    color: 0xfacc15, emissive: 0xf59e0b, emissiveIntensity: 1.45, roughness: 0.25,
+  });
+  var arrowTipMat = new THREE.MeshStandardMaterial({
+    color: 0x38bdf8, emissive: 0x0ea5e9, emissiveIntensity: 1.65, roughness: 0.20,
+  });
+  var arrowShaft = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.14, 0.92), arrowShaftMat);
+  arrowShaft.position.set(0, 0, 0.16);
+  shoreArrow.add(arrowShaft);
+  var arrowHead = new THREE.Mesh(new THREE.ConeGeometry(0.32, 0.68, 4), arrowTipMat);
+  arrowHead.rotation.x = -Math.PI / 2;
+  arrowHead.position.set(0, 0, -0.58);
+  shoreArrow.add(arrowHead);
+  shoreArrow.visible = false;
+  scene.add(shoreArrow);
+  var wasSwimmingMsg = false;
+  var fwdHoldTime = 0;
+
+  function nearestDryShorePoint(px, pz) {
+    var info = world.getCoastalInfo ? world.getCoastalInfo() : null;
+    var r1 = info ? info.city1 : { x1: -86, z1: -94, x2: 106, z2: 98 };
+    var r2 = info ? info.city2 : { x1: 234, z1: -94, x2: 298, z2: 98 };
+    var p1x = Math.max(r1.x1, Math.min(r1.x2, px));
+    var p1z = Math.max(r1.z1, Math.min(r1.z2, pz));
+    var p2x = Math.max(r2.x1, Math.min(r2.x2, px));
+    var p2z = Math.max(r2.z1, Math.min(r2.z2, pz));
+    var d1 = (px - p1x) * (px - p1x) + (pz - p1z) * (pz - p1z);
+    var d2 = (px - p2x) * (px - p2x) + (pz - p2z) * (pz - p2z);
+    return d1 <= d2 ? { x: p1x, z: p1z } : { x: p2x, z: p2z };
+  }
+
+  function spawnWaterSplash(x, y, z) {
+    if (!fx) return;
+    for (var wi = 0; wi < 8; wi++) {
+      fx.spawnSmoke(
+        x + (Math.random() - 0.5) * 1.1,
+        y + 0.15,
+        z + (Math.random() - 0.5) * 1.1,
+        (Math.random() - 0.5) * 2.2,
+        1.4 + Math.random() * 1.2,
+        (Math.random() - 0.5) * 2.2,
+        0xe0f2fe, 0.28, 0.92, 0.42, 0.78
+      );
+    }
+  }
+
+  function checkVehicleInWater() {
+    if (!driving || doorSeq || !world.isInOcean) return;
+    if (activeKind === 'uno') {
+      var uo = world.isInOcean(uno.state.x, uno.state.z);
+      if (uo && uo.depth > 0.36) {
+        var ux = uno.state.x + Math.cos(uno.state.yaw) * -1.45;
+        var uz = uno.state.z - Math.sin(uno.state.yaw) * -1.45;
+        uno.state.speed = 0;
+        uno.setDoorOpen(false);
+        if (sound.updateScreech) sound.updateScreech(0);
+        sound.updateEngine(false, 0, 0);
+        if (sound.playWater) sound.playWater();
+        spawnWaterSplash(uno.state.x, uo.waterY, uno.state.z);
+        mech.state.x = ux; mech.state.z = uz; mech.state.yaw = uno.state.yaw;
+        mech.setVisible(true); syncMechWeapon(); mech.clearPose();
+        restoreExteriorVisibility();
+        driving = false; activeKind = null;
+        camDist = 3.6; camPitch = 0.22; fpLookYaw = 0; fpLookPitch = 0;
+        showMsg('O Uno-S entrou na água — você saiu nadando!', 3.2);
+        syncUI();
+      }
+    } else if (hijacked) {
+      var ho = world.isInOcean(hijacked.x, hijacked.z);
+      if (ho && ho.depth > 0.36) {
+        var exX = hijacked.x + Math.cos(hijacked.yaw) * -1.65;
+        var exZ = hijacked.z - Math.sin(hijacked.yaw) * -1.65;
+        if (sound.updateScreech) sound.updateScreech(0);
+        sound.updateEngine(false, 0, 0);
+        if (sound.playWater) sound.playWater();
+        spawnWaterSplash(hijacked.x, ho.waterY, hijacked.z);
+        traffic.releaseVehicle(hijacked);
+        mech.state.x = exX; mech.state.z = exZ; mech.state.yaw = hijacked.yaw;
+        mech.setVisible(true); syncMechWeapon(); mech.clearPose();
+        restoreExteriorVisibility();
+        hijacked = null; driving = false; activeKind = null;
+        camDist = 3.6; camPitch = 0.22; fpLookYaw = 0; fpLookPitch = 0;
+        showMsg('O veículo entrou na água — você saiu nadando!', 3.2);
+        syncUI();
+      }
+    }
+  }
 
   var mech = window.createMechanic(scene, tex);
   mech.state.x = -3.2;
@@ -1043,26 +1195,26 @@
   }
   var STORE_ITEMS = {
     // Loja de Conveniência (Posto Sol)
-    cv_monster:  { store: 'conveniencia', cost: 14, sleep: 45, thirst: 30, health: 10, boost: 18, msg: 'Monster Energy Original! Energia+Sede e turbo 18s (-R$ 14)' },
-    cv_mango:    { store: 'conveniencia', cost: 15, sleep: 48, thirst: 34, health: 12, boost: 22, msg: 'Monster Mango Loco! Energia máxima e turbo 22s (-R$ 15)' },
-    cv_redbull:  { store: 'conveniencia', cost: 16, sleep: 52, thirst: 28, health: 10, boost: 20, msg: 'Red Bull te dá asas! Turbo por 20s (-R$ 16)' },
-    cv_coca:     { store: 'conveniencia', cost: 7,  thirst: 42, hunger: 12, msg: 'Coca-Cola gelada! Sede +42 (-R$ 7)' },
-    cv_doritos:  { store: 'conveniencia', cost: 13, hunger: 38, msg: 'Doritos Nacho! Fome +38 (-R$ 13)' },
-    cv_snickers: { store: 'conveniencia', cost: 6,  hunger: 26, sleep: 14, msg: 'Snickers! Fome +26, Energia +14 (-R$ 6)' },
-    cv_coffee:   { store: 'conveniencia', cost: 8,  sleep: 36, thirst: 15, msg: 'Café Pilão expresso! Sono +36 (-R$ 8)' },
-    cv_water:    { store: 'conveniencia', cost: 5,  thirst: 55, msg: 'Água Crystal gelada! Sede +55 (-R$ 5)' },
+    cv_monster:  { store: 'conveniencia', cost: 14, sleep: 45, thirst: 30, health: 10, boost: 18, consume: { kind: 'can', action: 'drink', color: 0x111827, accent: 0x84cc16 }, msg: 'Monster Energy Original! Energia+Sede e turbo 18s (-R$ 14)' },
+    cv_mango:    { store: 'conveniencia', cost: 15, sleep: 48, thirst: 34, health: 12, boost: 22, consume: { kind: 'can', action: 'drink', color: 0x0ea5e9, accent: 0xf97316 }, msg: 'Monster Mango Loco! Energia máxima e turbo 22s (-R$ 15)' },
+    cv_redbull:  { store: 'conveniencia', cost: 16, sleep: 52, thirst: 28, health: 10, boost: 20, consume: { kind: 'can', action: 'drink', color: 0x1d4ed8, accent: 0xdc2626 }, msg: 'Red Bull te dá asas! Turbo por 20s (-R$ 16)' },
+    cv_coca:     { store: 'conveniencia', cost: 7,  thirst: 42, hunger: 12, consume: { kind: 'can', action: 'drink', color: 0xdc2626, accent: 0xf8fafc }, msg: 'Coca-Cola gelada! Sede +42 (-R$ 7)' },
+    cv_doritos:  { store: 'conveniencia', cost: 13, hunger: 38, consume: { kind: 'bag', action: 'eat', color: 0xea580c, accent: 0xfacc15 }, msg: 'Doritos Nacho! Fome +38 (-R$ 13)' },
+    cv_snickers: { store: 'conveniencia', cost: 6,  hunger: 26, sleep: 14, consume: { kind: 'bar', action: 'eat', color: 0x451a03, accent: 0x2563eb }, msg: 'Snickers! Fome +26, Energia +14 (-R$ 6)' },
+    cv_coffee:   { store: 'conveniencia', cost: 8,  sleep: 36, thirst: 15, consume: { kind: 'cup', action: 'drink', color: 0x292524, accent: 0xd97706 }, msg: 'Café Pilão expresso! Sono +36 (-R$ 8)' },
+    cv_water:    { store: 'conveniencia', cost: 5,  thirst: 55, consume: { kind: 'bottle', action: 'drink', color: 0x0ea5e9, accent: 0x38bdf8, cap: 0x0284c7, liquid: 0xe0f2fe }, msg: 'Água Crystal gelada! Sede +55 (-R$ 5)' },
     cv_oil:      { store: 'conveniencia', cost: 34, oil: 30, water: 25, health: 45, msg: 'Óleo Lubrax 1L + Kit Primeiros Socorros! (-R$ 34)' },
     // Mercado
-    mk_coca:     { store: 'mercado', cost: 11, thirst: 60, hunger: 18, msg: 'Coca-Cola 2L! Sede +60 (-R$ 11)' },
-    mk_guarana:  { store: 'mercado', cost: 9,  thirst: 55, hunger: 15, msg: 'Guaraná Antarctica 2L! Sede +55 (-R$ 9)' },
-    mk_arroz:    { store: 'mercado', cost: 29, hunger: 95, health: 20, msg: 'Arroz Tio João 5kg! Fome +95, Saúde +20 (-R$ 29)' },
-    mk_feijao:   { store: 'mercado', cost: 9,  hunger: 48, health: 10, msg: 'Feijão Camil 1kg! Fome +48 (-R$ 9)' },
-    mk_doritos:  { store: 'mercado', cost: 13, hunger: 40, msg: 'Doritos 140g! Fome +40 (-R$ 13)' },
-    mk_lacta:    { store: 'mercado', cost: 8,  hunger: 28, sleep: 16, msg: 'Chocolate Lacta! Fome +28, Energia +16 (-R$ 8)' },
-    mk_oreo:     { store: 'mercado', cost: 7,  hunger: 30, msg: 'Biscoito Oreo! Fome +30 (-R$ 7)' },
-    mk_leite:    { store: 'mercado', cost: 6,  thirst: 36, hunger: 20, health: 12, msg: 'Leite Piracanjuba! Saúde +12 (-R$ 6)' },
-    mk_crystal:  { store: 'mercado', cost: 5,  thirst: 58, msg: 'Água Crystal 1,5L! Sede +58 (-R$ 5)' },
-    mk_redbull:  { store: 'mercado', cost: 16, sleep: 52, thirst: 28, boost: 20, msg: 'Red Bull 250ml! Turbo por 20s (-R$ 16)' },
+    mk_coca:     { store: 'mercado', cost: 11, thirst: 60, hunger: 18, consume: { kind: 'bottle', action: 'drink', color: 0xdc2626, accent: 0xf8fafc, cap: 0xdc2626, liquid: 0x2b1208 }, msg: 'Coca-Cola 2L! Sede +60 (-R$ 11)' },
+    mk_guarana:  { store: 'mercado', cost: 9,  thirst: 55, hunger: 15, consume: { kind: 'bottle', action: 'drink', color: 0x16a34a, accent: 0xfacc15, cap: 0x15803d, liquid: 0xfbbf24 }, msg: 'Guaraná Antarctica 2L! Sede +55 (-R$ 9)' },
+    mk_arroz:    { store: 'mercado', cost: 29, hunger: 95, health: 20, consume: { kind: 'bag', action: 'eat', color: 0xf8fafc, accent: 0x16a34a }, msg: 'Arroz Tio João 5kg! Fome +95, Saúde +20 (-R$ 29)' },
+    mk_feijao:   { store: 'mercado', cost: 9,  hunger: 48, health: 10, consume: { kind: 'bag', action: 'eat', color: 0x7f1d1d, accent: 0xf59e0b }, msg: 'Feijão Camil 1kg! Fome +48 (-R$ 9)' },
+    mk_doritos:  { store: 'mercado', cost: 13, hunger: 40, consume: { kind: 'bag', action: 'eat', color: 0xea580c, accent: 0xfacc15 }, msg: 'Doritos 140g! Fome +40 (-R$ 13)' },
+    mk_lacta:    { store: 'mercado', cost: 8,  hunger: 28, sleep: 16, consume: { kind: 'bar', action: 'eat', color: 0x1d4ed8, accent: 0x93c5fd }, msg: 'Chocolate Lacta! Fome +28, Energia +16 (-R$ 8)' },
+    mk_oreo:     { store: 'mercado', cost: 7,  hunger: 30, consume: { kind: 'bar', action: 'eat', color: 0x1e3a8a, accent: 0xf8fafc }, msg: 'Biscoito Oreo! Fome +30 (-R$ 7)' },
+    mk_leite:    { store: 'mercado', cost: 6,  thirst: 36, hunger: 20, health: 12, consume: { kind: 'carton', action: 'drink', color: 0xf8fafc, accent: 0x16a34a, cap: 0xdc2626 }, msg: 'Leite Piracanjuba! Saúde +12 (-R$ 6)' },
+    mk_crystal:  { store: 'mercado', cost: 5,  thirst: 58, consume: { kind: 'bottle', action: 'drink', color: 0x0ea5e9, accent: 0x38bdf8, cap: 0x0284c7, liquid: 0xe0f2fe }, msg: 'Água Crystal 1,5L! Sede +58 (-R$ 5)' },
+    mk_redbull:  { store: 'mercado', cost: 16, sleep: 52, thirst: 28, boost: 20, consume: { kind: 'can', action: 'drink', color: 0x1d4ed8, accent: 0xdc2626 }, msg: 'Red Bull 250ml! Turbo por 20s (-R$ 16)' },
     mk_bosch:    { store: 'mercado', cost: 42, repair: true, msg: 'Kit Reparo Bosch! Veículo 100% (-R$ 42)' },
   };
   function buyStoreItem(itemKey) {
@@ -1085,6 +1237,9 @@
     }
     if (it.repair) repairActiveCar();
     if (it.boost && mech && mech.setEnergyBoost) mech.setEnergyBoost(it.boost);
+    if (it.consume && !driving && !doorSeq && mech && mech.playConsume) {
+      mech.playConsume(it.consume);
+    }
     if (sound && sound.playBuy) sound.playBuy();
     if (traffic && traffic.triggerCashierWave) traffic.triggerCashierWave(it.store);
     showMsg(it.msg, 2.8);
@@ -1120,6 +1275,7 @@
     var dx = -Math.sin(camYaw);
     var dz = -Math.cos(camYaw);
     mech.state.yaw = Math.atan2(-dx, -dz);
+    if (mech.root) { mech.root.rotation.y = mech.state.yaw; mech.root.updateMatrixWorld(true); }
     syncMechWeapon();
     if (mech.triggerShot) mech.triggerShot();
     var mz = mech.getMuzzleWorldPos ? mech.getMuzzleWorldPos() : { x: mech.state.x, y: mech.state.y + 1.25, z: mech.state.z };
@@ -2078,6 +2234,36 @@
           showMsg(m, 3.0);
         });
       }
+      // Motorcycle crash ejects rider onto the ground AND tips the motorcycle onto its side!
+      if (isMoto && hitSpd > 3.8) {
+        var fDirX = -Math.sin(v.yaw), fDirZ = -Math.cos(v.yaw);
+        var sX = Math.cos(v.yaw) * 0.95, sZ = -Math.sin(v.yaw) * 0.95;
+        var ejPos = world.collide(v.x + fDirX * 1.15 + sX, v.z + fDirZ * 1.15 + sZ, 0.44);
+        v.fallen = true;
+        v.fallAngle = Math.max(v.fallAngle || 0, 0.10);
+        v.hasRider = false;
+        v.curSpeed = 0;
+        if (sound.updateScreech) sound.updateScreech(0);
+        sound.updateEngine(false, 0, 0);
+        if (sound.playBikeCrash) sound.playBikeCrash();
+        if (fx && fx.addShake) fx.addShake(0.32);
+        traffic.releaseVehicle(v);
+        mech.state.x = ejPos.x;
+        mech.state.z = ejPos.z;
+        mech.state.yaw = v.yaw;
+        mech.setVisible(true);
+        syncMechWeapon();
+        mech.clearPose();
+        if (mech.knockDown) {
+          mech.knockDown(2.05, fDirX * Math.min(7.5, hitSpd * 0.46), fDirZ * Math.min(7.5, hitSpd * 0.46));
+        }
+        restoreExteriorVisibility();
+        hijacked = null; driving = false; activeKind = null;
+        camDist = 3.8; camPitch = 0.25; fpLookYaw = 0; fpLookPitch = 0;
+        showMsg('Você bateu de moto e caiu no chão!', 2.8);
+        syncUI();
+        return;
+      }
       hs.speed *= -0.25;
       hs.airVx *= -0.25;
       hs.airVz *= -0.25;
@@ -2716,9 +2902,17 @@
   window.addEventListener('keyup', function (e) { keys[e.code] = false; });
 
   window.addEventListener('resize', function () {
-    camera.aspect = window.innerWidth / window.innerHeight;
+    var rw = window.innerWidth, rh = window.innerHeight;
+    camera.aspect = rw / rh;
     camera.updateProjectionMatrix();
-    renderer.setSize(window.innerWidth, window.innerHeight);
+    renderer.setSize(rw, rh);
+    if (composer) {
+      composer.setPixelRatio(renderer.getPixelRatio());
+      composer.setSize(rw, rh);
+    }
+    if (bloomPass) {
+      bloomPass.resolution.set(Math.max(1, Math.floor(rw / 2)), Math.max(1, Math.floor(rh / 2)));
+    }
   });
 
   // === Main Loop ===
@@ -3024,8 +3218,20 @@
         mx += rgtX * joyVec.x - fwdX * joyVec.y;
         mz += rgtZ * joyVec.x - fwdZ * joyVec.y;
       }
-      var isRunning = !!(keys.ShiftLeft || keys.ShiftRight || joyLen > 0.72);
+      var pressingFwd = !!(keys.KeyW || keys.ArrowUp) && !(keys.KeyS || keys.ArrowDown);
+      if (pressingFwd && !mech.state.crouching && !shootHeld && !(mech.isKnockedDown && mech.isKnockedDown())) {
+        fwdHoldTime = Math.min(2.0, fwdHoldTime + dt);
+      } else {
+        fwdHoldTime = 0;
+      }
+      // Push joystick firmly forward OR hold forward W/↑ to automatically break into a run!
+      var isRunning = !!(keys.ShiftLeft || keys.ShiftRight || joyLen > 0.62 || -joyVec.y > 0.56 || fwdHoldTime > 0.52);
       if (!playerDead && !busPassenger && !(mp && mp.isPassenger && mp.isPassenger())) mech.update(dt, mx, mz, isRunning, world, sound, uno, traffic);
+      var wantFov = (isRunning && mech.state.speed > 5.8 && !(mech.isSwimming && mech.isSwimming())) ? 64 : 60;
+      if (Math.abs(camera.fov - wantFov) > 0.05) {
+        camera.fov += (wantFov - camera.fov) * Math.min(1, dt * 6.5);
+        camera.updateProjectionMatrix();
+      }
     }
 
     if (world.getNightFactor) uno.state.nightFactor = world.getNightFactor();
@@ -3033,6 +3239,7 @@
     if (hijacked && started && !doorSeq) {
       updateHijacked(dt, drvInput);
     }
+    checkVehicleInWater();
     if (busPassenger) {
       mech.state.x = busPassenger.x;
       mech.state.z = busPassenger.z;
@@ -3061,6 +3268,8 @@
     var focus = getActiveEntity();
     var focusSpeed = activeKind === 'uno' ? uno.state.speed : (hijacked ? hijackedState.speed : (busPassenger ? busPassenger.curSpeed : mech.state.speed));
     var focusYaw = focus.yaw || 0;
+    window.__camRefX = focus.x;
+    window.__camRefZ = focus.z;
     world.updateChunks(focus.x, focus.z, liteMode || isSoftwareGl || isMobile, false);
     if (world.updateEnvironment) world.updateEnvironment(dt, focus.x, focus.z, sound);
     if (world.updateBirds) world.updateBirds(dt, focus.x, focus.z);
@@ -3072,8 +3281,29 @@
       dActors.push(mech.state);
       world.updateDoors(dt, dActors);
     }
+    var isSwimNow = !driving && !busPassenger && !!(mech.isSwimming && mech.isSwimming());
+    shoreArrow.visible = isSwimNow;
+    if (isSwimNow) {
+      var shoreTgt = nearestDryShorePoint(mech.state.x, mech.state.z);
+      var sdx = shoreTgt.x - mech.state.x, sdz = shoreTgt.z - mech.state.z;
+      var arrowYaw = Math.atan2(-sdx, -sdz);
+      var bobA = Math.sin(elapsed * 4.5) * 0.14;
+      var nudgeA = Math.sin(elapsed * 6.0) * 0.12;
+      shoreArrow.position.set(
+        mech.state.x - Math.sin(arrowYaw) * (0.45 + nudgeA),
+        mech.state.y + 2.30 + bobA,
+        mech.state.z - Math.cos(arrowYaw) * (0.45 + nudgeA)
+      );
+      shoreArrow.rotation.y = arrowYaw;
+      if (!wasSwimmingMsg) {
+        wasSwimmingMsg = true;
+        showMsg('Siga a seta para sair da água!', 2.6);
+      }
+    } else {
+      wasSwimmingMsg = false;
+    }
     var inSplashWater = !driving && !busPassenger && ((mech.isInPool && mech.isInPool()) || (mech.isInOcean && mech.isInOcean()));
-    if (inSplashWater && mech.state.speed > 0.25 && Math.random() < (mech.isSwimming && mech.isSwimming() ? 0.55 : 0.30)) {
+    if (inSplashWater && mech.state.speed > 0.25 && Math.random() < (isSwimNow ? 0.55 : 0.30)) {
       fx.spawnSmoke(
         mech.state.x + (Math.random() - 0.5) * 0.65,
         (mech.isInPool && mech.isInPool()) ? 0.30 : -0.14,
@@ -3081,7 +3311,7 @@
         (Math.random() - 0.5) * 0.7,
         0.75,
         (Math.random() - 0.5) * 0.7,
-        (mech.isSwimming && mech.isSwimming()) ? 0xe0f2fe : 0x67e8f9, 0.16, 0.52, 0.34, 0.68
+        isSwimNow ? 0xe0f2fe : 0x67e8f9, 0.16, 0.52, 0.34, 0.68
       );
     }
     updateSoundCarsAudio(focus);
@@ -3279,7 +3509,17 @@
       }
     }
 
-    renderer.render(scene, camera);
+    // Calibrated dynamic exposure based on sun elevation / sunset / night
+    var nfExp = world.getNightFactor ? world.getNightFactor() : 0;
+    var sunsetBoost = (nfExp > 0.12 && nfExp < 0.68) ? Math.sin(((nfExp - 0.12) / 0.56) * Math.PI) * 0.065 : 0;
+    var targetExp = 0.92 + nfExp * 0.22 + sunsetBoost;
+    renderer.toneMappingExposure += (targetExp - renderer.toneMappingExposure) * Math.min(1, dt * 1.4);
+
+    if (composer && !liteMode && !isSoftwareGl) {
+      composer.render();
+    } else {
+      renderer.render(scene, camera);
+    }
 
     hudTimer -= dt;
     if (hudTimer <= 0) {

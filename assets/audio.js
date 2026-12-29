@@ -477,5 +477,79 @@
       o.start(now + idx * 0.055); o.stop(now + idx * 0.055 + 0.10);
     }, this);
   };
+  Sound.prototype.playOpenCan = function () {
+    if (!this.ready || !this.noiseBuf) return;
+    var now = this.ctx.currentTime;
+    // Metallic pull-tab click
+    var o = this.ctx.createOscillator();
+    var og = this.ctx.createGain();
+    o.type = "triangle";
+    o.frequency.setValueAtTime(1650, now);
+    o.frequency.exponentialRampToValueAtTime(420, now + 0.045);
+    og.gain.setValueAtTime(0.16, now);
+    og.gain.exponentialRampToValueAtTime(0.001, now + 0.055);
+    o.connect(og).connect(this.master);
+    o.start(now); o.stop(now + 0.06);
+    // Crisp carbonation hiss ("tsssh!")
+    var s = this.ctx.createBufferSource(); s.buffer = this.noiseBuf;
+    var hp = this.ctx.createBiquadFilter();
+    hp.type = "bandpass";
+    hp.frequency.setValueAtTime(5200, now + 0.03);
+    hp.frequency.exponentialRampToValueAtTime(2800, now + 0.34);
+    hp.Q.value = 1.1;
+    var g = this.ctx.createGain();
+    g.gain.setValueAtTime(0.001, now + 0.025);
+    g.gain.linearRampToValueAtTime(0.18, now + 0.05);
+    g.gain.exponentialRampToValueAtTime(0.001, now + 0.36);
+    s.connect(hp).connect(g).connect(this.master);
+    s.start(now + 0.025, 0.1, 0.36);
+  };
+  Sound.prototype.playOpenPack = function () {
+    if (!this.ready || !this.noiseBuf) return;
+    var now = this.ctx.currentTime;
+    [0, 0.09].forEach(function (dt, i) {
+      var s = this.ctx.createBufferSource(); s.buffer = this.noiseBuf;
+      var hp = this.ctx.createBiquadFilter();
+      hp.type = "highpass"; hp.frequency.value = 2200 + i * 700;
+      var g = this.ctx.createGain();
+      g.gain.setValueAtTime(0.001, now + dt);
+      g.gain.linearRampToValueAtTime(0.14, now + dt + 0.02);
+      g.gain.exponentialRampToValueAtTime(0.001, now + dt + 0.11);
+      s.connect(hp).connect(g).connect(this.master);
+      s.start(now + dt, 0.25 + i * 0.2, 0.13);
+    }, this);
+  };
+  Sound.prototype.playDrink = function () {
+    if (!this.ready) return;
+    var now = this.ctx.currentTime;
+    [0, 0.26].forEach(function (dt) {
+      var o = this.ctx.createOscillator();
+      var g = this.ctx.createGain();
+      o.type = "sine";
+      o.frequency.setValueAtTime(240, now + dt);
+      o.frequency.exponentialRampToValueAtTime(510, now + dt + 0.08);
+      o.frequency.exponentialRampToValueAtTime(190, now + dt + 0.16);
+      g.gain.setValueAtTime(0.001, now + dt);
+      g.gain.linearRampToValueAtTime(0.11, now + dt + 0.03);
+      g.gain.exponentialRampToValueAtTime(0.001, now + dt + 0.17);
+      o.connect(g).connect(this.master);
+      o.start(now + dt); o.stop(now + dt + 0.18);
+    }, this);
+  };
+  Sound.prototype.playEat = function () {
+    if (!this.ready || !this.noiseBuf) return;
+    var now = this.ctx.currentTime;
+    [0, 0.22].forEach(function (dt, i) {
+      var s = this.ctx.createBufferSource(); s.buffer = this.noiseBuf;
+      var bp = this.ctx.createBiquadFilter();
+      bp.type = "bandpass"; bp.frequency.value = 1800 + i * 350; bp.Q.value = 1.6;
+      var g = this.ctx.createGain();
+      g.gain.setValueAtTime(0.001, now + dt);
+      g.gain.linearRampToValueAtTime(0.15, now + dt + 0.015);
+      g.gain.exponentialRampToValueAtTime(0.001, now + dt + 0.10);
+      s.connect(bp).connect(g).connect(this.master);
+      s.start(now + dt, 0.15 + i * 0.18, 0.11);
+    }, this);
+  };
   window.UnoSound = new Sound();
 })();

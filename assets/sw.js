@@ -1,5 +1,5 @@
 // Service Worker — Oficina do Uno Offline Cache (Network-First for fresh updates)
-const CACHE_NAME = 'oficina-uno-v22';
+const CACHE_NAME = 'oficina-uno-v26';
 const PRECACHE = [
   '/',
   '/index.html',
@@ -23,6 +23,11 @@ const PRECACHE = [
   '/vendor/three/examples/jsm/loaders/GLTFLoader.js',
   '/vendor/three/examples/jsm/utils/BufferGeometryUtils.js',
   '/vendor/three/examples/jsm/utils/SkeletonUtils.js',
+  '/vendor/three/examples/jsm/postprocessing/EffectComposer.js',
+  '/vendor/three/examples/jsm/postprocessing/RenderPass.js',
+  '/vendor/three/examples/jsm/postprocessing/UnrealBloomPass.js',
+  '/vendor/three/examples/jsm/postprocessing/ShaderPass.js',
+  '/vendor/three/examples/jsm/postprocessing/OutputPass.js',
 ];
 
 self.addEventListener('install', (event) => {

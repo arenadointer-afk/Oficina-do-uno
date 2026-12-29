@@ -161,6 +161,7 @@
         uSunVis: { value: 1.0 },
         uMoonVis: { value: 0.0 },
         uRain: { value: 0.0 },
+        uTime: { value: 0.0 },
       },
       vertexShader: [
         'varying vec3 vDir;',
@@ -178,19 +179,75 @@
         'uniform float uSunVis;',
         'uniform float uMoonVis;',
         'uniform float uRain;',
+        'uniform float uTime;',
         'varying vec3 vDir;',
+        'float hash21(vec2 p) {',
+        '  p = fract(p * vec2(127.1, 311.7));',
+        '  p += dot(p, p + 34.23);',
+        '  return fract(p.x * p.y);',
+        '}',
+        'float vnoise(vec2 p) {',
+        '  vec2 i = floor(p);',
+        '  vec2 f = fract(p);',
+        '  vec2 u = f * f * (3.0 - 2.0 * f);',
+        '  return mix(',
+        '    mix(hash21(i), hash21(i + vec2(1.0, 0.0)), u.x),',
+        '    mix(hash21(i + vec2(0.0, 1.0)), hash21(i + vec2(1.0, 1.0)), u.x),',
+        '    u.y',
+        '  );',
+        '}',
+        'float fbm3(vec2 p) {',
+        '  float v = 0.0, a = 0.52;',
+        '  mat2 rot = mat2(0.80, -0.60, 0.60, 0.80);',
+        '  for (int i = 0; i < 3; i++) {',
+        '    v += a * vnoise(p);',
+        '    p = rot * p * 2.07 + vec2(13.7, 7.3);',
+        '    a *= 0.48;',
+        '  }',
+        '  return v;',
+        '}',
         'void main() {',
         '  vec3 d = normalize(vDir);',
         '  float e = max(0.0, d.y);',
-        '  vec3 col = mix(uHorizon, uMidSky, smoothstep(0.0, 0.28, e));',
-        '  col = mix(col, uZenith, smoothstep(0.24, 0.85, e));',
-        '  float sunDot = max(0.0, dot(d, normalize(uSunDir)));',
+        '  vec3 sDir = normalize(uSunDir);',
+        '  vec3 mDir = normalize(uMoonDir);',
+        '  // Rayleigh vertical atmospheric gradient + subtle horizon optical depth',
+        '  float rayleighCurve = pow(e, 0.58);',
+        '  vec3 col = mix(uHorizon, uMidSky, smoothstep(0.0, 0.30, rayleighCurve));',
+        '  col = mix(col, uZenith, smoothstep(0.28, 0.92, e));',
+        '  float horizonBand = exp(-e * 8.5);',
+        '  col = mix(col, uHorizon * 1.08, horizonBand * 0.42);',
+        '  // Mie forward scattering aureole around the sun + crisp HDR solar disc',
+        '  float sunCos = max(0.0, dot(d, sDir));',
+        '  float g = 0.72;',
+        '  float miePhase = (1.0 - g * g) / pow(max(0.08, 1.0 + g * g - 2.0 * g * sunCos), 1.5);',
         '  float clearF = 1.0 - uRain * 0.78;',
-        '  col += vec3(1.0, 0.68, 0.32) * pow(sunDot, 6.0) * 0.36 * uSunVis * clearF;',
-        '  col += vec3(1.0, 0.90, 0.66) * smoothstep(0.9968, 0.9989, sunDot) * 1.15 * uSunVis * clearF;',
-        '  float moonDot = max(0.0, dot(d, normalize(uMoonDir)));',
-        '  col += vec3(0.55, 0.68, 0.92) * pow(moonDot, 10.0) * 0.26 * uMoonVis * (1.0 - uRain * 0.6);',
-        '  if (d.y < 0.0) col = mix(uHorizon * 0.52, vec3(0.08, 0.08, 0.10), clamp(-d.y * 4.0, 0.0, 1.0));',
+        '  float warmSunset = 1.0 - smoothstep(0.05, 0.48, max(0.0, sDir.y));',
+        '  vec3 mieTint = mix(vec3(1.0, 0.90, 0.72), vec3(1.0, 0.56, 0.24), warmSunset);',
+        '  col += mieTint * (miePhase * 0.085 + pow(sunCos, 9.0) * 0.28) * uSunVis * clearF;',
+        '  col += vec3(1.0, 0.92, 0.74) * smoothstep(0.9972, 0.9991, sunCos) * 2.15 * uSunVis * clearF;',
+        '  // Subtle moon glow',
+        '  float moonCos = max(0.0, dot(d, mDir));',
+        '  col += vec3(0.55, 0.68, 0.95) * pow(moonCos, 12.0) * 0.28 * uMoonVis * (1.0 - uRain * 0.55);',
+        '  // Lightweight procedural volumetric clouds reacting to sun/moon lighting & rain',
+        '  if (d.y > 0.025) {',
+        '    vec2 cUv = (d.xz / (d.y + 0.17)) * 1.15 + vec2(uTime * 0.011, uTime * 0.004);',
+        '    float n = fbm3(cUv);',
+        '    float cov = mix(0.54, 0.28, uRain);',
+        '    float cDens = smoothstep(cov, cov + 0.28, n);',
+        '    float cHorizonFade = smoothstep(0.025, 0.20, d.y);',
+        '    float cAlpha = cDens * cHorizonFade * mix(0.68, 0.88, uRain);',
+        '    float sunLight = pow(sunCos, 3.0) * 0.55 + 0.45;',
+        '    float silverRim = smoothstep(0.65, 0.98, sunCos) * (1.0 - cDens * 0.65) * 0.75;',
+        '    vec3 dayCloud = mix(vec3(0.66, 0.73, 0.82), vec3(1.0, 0.95, 0.88), sunLight);',
+        '    dayCloud = mix(dayCloud, vec3(1.0, 0.66, 0.42), warmSunset * 0.62 * sunLight);',
+        '    dayCloud += mieTint * silverRim * uSunVis * clearF;',
+        '    vec3 nightCloud = mix(uZenith * 1.35, vec3(0.20, 0.25, 0.36), 0.45) + vec3(0.45, 0.56, 0.78) * pow(moonCos, 4.0) * 0.22 * uMoonVis;',
+        '    vec3 cCol = mix(nightCloud, dayCloud, clamp(uSunVis * 1.25 + 0.12 * (1.0 - uMoonVis), 0.0, 1.0));',
+        '    cCol = mix(cCol, mix(vec3(0.28, 0.32, 0.38), uHorizon * 0.9, 0.35), uRain * 0.76);',
+        '    col = mix(col, cCol, cAlpha);',
+        '  }',
+        '  if (d.y < 0.0) col = mix(uHorizon * 0.50, vec3(0.06, 0.07, 0.09), clamp(-d.y * 4.0, 0.0, 1.0));',
         '  gl_FragColor = vec4(col, 1.0);',
         '}',
       ].join('\n'),
@@ -257,33 +314,57 @@
     var hemi = new THREE.HemisphereLight(0xaad0ff, 0x3b352c, 0.88);
     scene.add(hemi);
 
+    var isMobileGpu = /Android|iPhone|iPad|iPod/i.test(navigator.userAgent) ||
+      (window.matchMedia && window.matchMedia('(pointer: coarse)').matches);
+    var isSwGpu = (function () {
+      try {
+        var gl = renderer.getContext();
+        var dbg = gl && gl.getExtension('WEBGL_debug_renderer_info');
+        var r = dbg ? String(gl.getParameter(dbg.UNMASKED_RENDERER_WEBGL) || '') : '';
+        return /swiftshader|llvmpipe|software/i.test(r);
+      } catch (_e) { return true; }
+    })();
+    var shadowMapRes = (isMobileGpu || isSwGpu) ? 1024 : 2048;
+
     var sun = new THREE.DirectionalLight(0xfff0d4, 2.35);
     sun.position.set(55, 42, -48);
     sun.castShadow = true;
-    sun.shadow.mapSize.set(1024, 1024);
+    sun.shadow.mapSize.set(shadowMapRes, shadowMapRes);
     sun.shadow.camera.near = 10;
     sun.shadow.camera.far = 160;
-    var sd = 40;
+    var sd = 36;
+    var shadowTexelSize = (sd * 2) / shadowMapRes;
     sun.shadow.camera.left = -sd;
     sun.shadow.camera.right = sd;
     sun.shadow.camera.top = sd;
     sun.shadow.camera.bottom = -sd;
-    sun.shadow.bias = -0.0005;
-    sun.shadow.normalBias = 0.03;
+    sun.shadow.bias = -0.00045;
+    sun.shadow.normalBias = 0.025;
     scene.add(sun);
     scene.add(sun.target);
 
     scene.fog = new THREE.FogExp2(0xc4b099, 0.0072);
 
-    // === 2. Shared Procedural Materials ===
+    // === 2. Shared Procedural PBR Materials ===
     var asphaltChunkTex = tex.asphalt.map.clone();
     asphaltChunkTex.needsUpdate = true;
     asphaltChunkTex.repeat.set(9, 9);
     var asphaltRoughTex = tex.asphalt.roughnessMap.clone();
     asphaltRoughTex.needsUpdate = true;
     asphaltRoughTex.repeat.set(9, 9);
+    var asphaltBumpTex = tex.asphalt.bumpMap ? tex.asphalt.bumpMap.clone() : null;
+    if (asphaltBumpTex) {
+      asphaltBumpTex.needsUpdate = true;
+      asphaltBumpTex.repeat.set(9, 9);
+    }
     var asphaltMat = new THREE.MeshStandardMaterial({
-      map: asphaltChunkTex, roughnessMap: asphaltRoughTex, roughness: 1.0, metalness: 0.04, envMapIntensity: 0.8,
+      map: asphaltChunkTex,
+      roughnessMap: asphaltRoughTex,
+      bumpMap: asphaltBumpTex,
+      bumpScale: 0.038,
+      roughness: 1.0,
+      metalness: 0.05,
+      envMapIntensity: 0.92,
     });
 
     // === 2B. Mirrored Reflective Wet Road GLSL Shader + Rain Streaks ===
@@ -397,10 +478,17 @@
     scene.add(rainLines);
 
     var concreteMat = new THREE.MeshStandardMaterial({
-      map: tex.concrete.map, roughnessMap: tex.concrete.roughnessMap, roughness: 1.0, metalness: 0.02,
+      map: tex.concrete.map,
+      roughnessMap: tex.concrete.roughnessMap,
+      bumpMap: tex.concrete.bumpMap || null,
+      bumpScale: 0.04,
+      roughness: 1.0,
+      metalness: 0.02,
+      envMapIntensity: 0.72,
     });
     tex.concrete.map.repeat.set(5, 3);
     tex.concrete.roughnessMap.repeat.set(5, 3);
+    if (tex.concrete.bumpMap) tex.concrete.bumpMap.repeat.set(5, 3);
 
     var shopFloorMat = new THREE.MeshStandardMaterial({
       map: tex.shopFloor.map, roughnessMap: tex.shopFloor.roughnessMap, roughness: 1.0, metalness: 0.06,
@@ -408,9 +496,75 @@
     tex.shopFloor.map.repeat.set(3, 3);
     tex.shopFloor.roughnessMap.repeat.set(3, 3);
 
-    var grassMat = new THREE.MeshStandardMaterial({ map: tex.grass, roughness: 0.96, metalness: 0.0 });
+    var grassMat = new THREE.MeshStandardMaterial({
+      map: tex.grass,
+      bumpMap: tex.grassBump || null,
+      bumpScale: 0.06,
+      roughness: 0.96,
+      metalness: 0.0,
+    });
     tex.grass.repeat.set(22, 22);
-    var plazaGrassMat = new THREE.MeshStandardMaterial({ color: 0x3b582c, roughness: 0.95 });
+    if (tex.grassBump) tex.grassBump.repeat.set(22, 22);
+    var plazaGrassMat = new THREE.MeshStandardMaterial({
+      color: 0x3b582c,
+      bumpMap: tex.grassBump || null,
+      bumpScale: 0.05,
+      roughness: 0.95,
+    });
+
+    // GPU-Instanced roadside grass/shrub tufts (single draw call for 240 tufts!)
+    (function buildInstancedFoliage() {
+      var TUFT_COUNT = 240;
+      var bladeGeo = new THREE.ConeGeometry(0.18, 0.44, 4);
+      bladeGeo.translate(0, 0.22, 0);
+      var tuftMat = new THREE.MeshStandardMaterial({
+        color: 0xffffff,
+        roughness: 0.92,
+        metalness: 0.0,
+      });
+      var inst = new THREE.InstancedMesh(bladeGeo, tuftMat, TUFT_COUNT);
+      inst.receiveShadow = false;
+      inst.castShadow = false;
+      var dummy = new THREE.Object3D();
+      var tint = new THREE.Color();
+      var placed = 0;
+      var tries = 0;
+      while (placed < TUFT_COUNT && tries < 1800) {
+        tries++;
+        // Scatter naturally near sidewalk edges, lawns, plaza borders & curb transitions
+        var rx = -70 + hash2(tries * 1.37, 5.91) * 165;
+        var rz = -68 + hash2(9.13, tries * 2.17) * 136;
+        // Skip paved asphalt lanes strictly (vertical x=-22+64*k, horizontal z=2+32*m)
+        var xm = ((rx + 22) % 64 + 64) % 64;
+        var dxR = Math.min(xm, 64 - xm);
+        var zm = ((rz - 2) % 32 + 32) % 32;
+        var dzR = Math.min(zm, 32 - zm);
+        if (dxR < 7.2 || dzR < 7.2) continue;
+        // Only hug edges of road/curb or plaza lawns for natural transition detail
+        var nearCurb = (dxR < 9.2) || (dzR < 9.2);
+        if (!nearCurb && hash2(rx, rz) > 0.28) continue;
+        var s = 0.72 + hash2(rx * 2.1, rz * 1.7) * 0.65;
+        dummy.position.set(rx, 0.12, rz);
+        dummy.rotation.set(
+          (hash2(rz, rx) - 0.5) * 0.18,
+          hash2(rx + 4, rz + 7) * Math.PI * 2,
+          (hash2(rx * 3, rz) - 0.5) * 0.18
+        );
+        dummy.scale.set(s * (0.9 + hash2(tries, 1.1) * 0.35), s * (0.75 + hash2(tries, 3.3) * 0.55), s);
+        dummy.updateMatrix();
+        inst.setMatrixAt(placed, dummy.matrix);
+        // Subtle olive / emerald / dry-tip grass palette
+        var cRoll = hash2(rx * 0.7, rz * 0.9);
+        tint.setRGB(0.22 + cRoll * 0.12, 0.36 + cRoll * 0.14, 0.14 + cRoll * 0.06);
+        inst.setColorAt(placed, tint);
+        placed++;
+      }
+      inst.count = placed;
+      inst.instanceMatrix.needsUpdate = true;
+      if (inst.instanceColor) inst.instanceColor.needsUpdate = true;
+      inst.computeBoundingSphere();
+      scene.add(inst);
+    })();
 
     // Dark seabed far below animated turquoise ocean (prevents grass poking through sea!)
     var outerGround = new THREE.Mesh(
@@ -720,15 +874,16 @@
     var darkLampBulbMat = new THREE.MeshBasicMaterial({ color: 0x262930 });
     var woodMat = new THREE.MeshStandardMaterial({ color: 0x5f422b, roughness: 0.82 });
     var roofMat = new THREE.MeshStandardMaterial({ map: tex.roof, roughness: 0.88 });
+    var wallBump = tex.wallBump || null;
     var wallMats = [
-      new THREE.MeshStandardMaterial({ map: tex.wallBeige, roughness: 0.90 }),
-      new THREE.MeshStandardMaterial({ map: tex.wallWarm, roughness: 0.90 }),
-      new THREE.MeshStandardMaterial({ map: tex.wallBlueGrey, roughness: 0.88 }),
-      new THREE.MeshStandardMaterial({ map: tex.wallYellow, roughness: 0.88 }),
-      new THREE.MeshStandardMaterial({ map: tex.wallGreen, roughness: 0.89 }),
-      new THREE.MeshStandardMaterial({ map: tex.wallBlue, roughness: 0.88 }),
-      new THREE.MeshStandardMaterial({ map: tex.wallCoral, roughness: 0.88 }),
-      new THREE.MeshStandardMaterial({ map: tex.wallCream, roughness: 0.90 }),
+      new THREE.MeshStandardMaterial({ map: tex.wallBeige, bumpMap: wallBump, bumpScale: 0.04, roughness: 0.90 }),
+      new THREE.MeshStandardMaterial({ map: tex.wallWarm, bumpMap: wallBump, bumpScale: 0.04, roughness: 0.90 }),
+      new THREE.MeshStandardMaterial({ map: tex.wallBlueGrey, bumpMap: wallBump, bumpScale: 0.04, roughness: 0.88 }),
+      new THREE.MeshStandardMaterial({ map: tex.wallYellow, bumpMap: wallBump, bumpScale: 0.04, roughness: 0.88 }),
+      new THREE.MeshStandardMaterial({ map: tex.wallGreen, bumpMap: wallBump, bumpScale: 0.04, roughness: 0.89 }),
+      new THREE.MeshStandardMaterial({ map: tex.wallBlue, bumpMap: wallBump, bumpScale: 0.04, roughness: 0.88 }),
+      new THREE.MeshStandardMaterial({ map: tex.wallCoral, bumpMap: wallBump, bumpScale: 0.04, roughness: 0.88 }),
+      new THREE.MeshStandardMaterial({ map: tex.wallCream, bumpMap: wallBump, bumpScale: 0.04, roughness: 0.90 }),
     ];
     var tallMats = [
       new THREE.MeshStandardMaterial({ map: tex.tallSlate, roughness: 0.72, metalness: 0.16 }),
@@ -998,13 +1153,22 @@
       addMeshBox(g, w + 0.25, 0.65, d + 0.25, trimMat, 0, h + 0.28, 0, false);
       addMeshBox(g, w * 0.55, 0.08, 0.55, new THREE.MeshBasicMaterial({ color: 0xfff3c4 }), 0, h - 0.06, 0, false);
 
-      // Rich interior props per shop type!
+      // Rich interior props per shop type (with solid rotated colliders)!
       var counterMat = getStdMat(0x57534e, 0.55, 0.15);
       var regMat = getStdMat(0x18181b, 0.45, 0.45);
+      var cRP = Math.cos(rotY || 0), sRP = Math.sin(rotY || 0);
+      function addPropCol(lx, lz, bw, bd, ph) {
+        var wx = cx + lx * cRP + lz * sRP;
+        var wz = cz - lx * sRP + lz * cRP;
+        var rw = Math.abs(sRP) > 0.5 ? bd : bw;
+        var rd = Math.abs(sRP) > 0.5 ? bw : bd;
+        addColTo(colArr, wx, wz, rw, rd, 0.14 + ph);
+      }
       if (kind === 'mercado') {
         // Refrigerated aisles & branded product gondolas (Coca-Cola, Guaraná, Arroz Tio João, Doritos, Lacta, Oreo, Crystal, Red Bull)
         addMeshBox(g, 3.8, 1.5, 0.65, getStdMat(0x16a34a, 0.6, 0.05), -2.2, 0.78, -1.9, false);
         addMeshBox(g, 3.4, 0.42, 0.58, new THREE.MeshBasicMaterial({ color: 0xfef08a }), -2.2, 1.32, -1.9, false);
+        addPropCol(-2.2, -1.9, 3.8, 0.68, 1.55);
         var mkColors = [0xdc2626, 0x16a34a, 0xf59e0b, 0x2563eb, 0xe11d48, 0x38bdf8, 0x0ea5e9];
         for (var mi = 0; mi < 7; mi++) {
           var mxP = -3.7 + mi * 0.50;
@@ -1015,12 +1179,16 @@
         addMeshBox(g, 0.56, 0.32, 0.42, getStdMat(0xdc2626, 0.5, 0.1), -2.9, 1.36, 0.7, false);
         addMeshBox(g, 0.56, 0.32, 0.42, getStdMat(0x16a34a, 0.5, 0.1), -2.1, 1.36, 0.7, false);
         addMeshBox(g, 0.56, 0.32, 0.42, getStdMat(0xf97316, 0.5, 0.1), -1.3, 1.36, 0.7, false);
+        addPropCol(-2.0, 0.7, 3.0, 0.68, 1.24);
         addMeshBox(g, 2.8, 1.0, 0.72, counterMat, 2.4, 0.52, -0.4, false);
         addMeshBox(g, 0.55, 0.36, 0.42, regMat, 2.2, 1.18, -0.4, false);
+        addPropCol(2.4, -0.4, 2.8, 0.74, 1.04);
       } else if (kind === 'banco') {
         addMeshBox(g, w - 2.4, 1.05, 0.78, getStdMat(0x0369a1, 0.48, 0.18), 0, 0.55, -1.5, false);
         addMeshBox(g, w - 2.4, 0.08, 0.84, amberTrimMat, 0, 1.08, -1.5, false);
+        addPropCol(0, -1.5, w - 2.4, 0.80, 1.10);
         addMeshBox(g, 2.2, 0.45, 0.55, woodMat, -2.2, 0.28, 1.2, false);
+        addPropCol(-2.2, 1.2, 2.2, 0.58, 0.52);
       } else if (kind === 'roupas') {
         // Branded clothing racks (Nike, Adidas, Puma, Lacoste, Tommy, Reserva)
         addMeshBox(g, 3.4, 1.38, 0.44, getStdMat(0xdb2777, 0.72, 0.05), -1.8, 0.72, -1.65, false);
@@ -1028,12 +1196,16 @@
         for (var rci = 0; rci < 6; rci++) {
           addMeshBox(g, 0.38, 0.62, 0.30, getStdMat(clColors[rci], 0.65, 0.05), -3.0 + rci * 0.48, 1.15, -1.55, false);
         }
+        addPropCol(-1.8, -1.65, 3.4, 0.52, 1.44);
         addMeshBox(g, 2.6, 0.96, 0.68, counterMat, 2.0, 0.50, -0.8, false);
         addMeshBox(g, 0.52, 0.32, 0.38, regMat, 2.0, 1.14, -0.8, false);
+        addPropCol(2.0, -0.8, 2.6, 0.70, 1.00);
       } else if (kind === 'armas') {
         addMeshBox(g, 3.6, 1.65, 0.35, getStdMat(0x3f2e22, 0.75, 0.1), 0, 0.88, -d / 2 + 0.55, false);
+        addPropCol(0, -d / 2 + 0.55, 3.6, 0.42, 1.72);
         addMeshBox(g, 3.2, 0.98, 0.72, counterMat, 0, 0.50, -0.4, false);
         addMeshBox(g, 0.55, 0.32, 0.4, regMat, 1.0, 1.14, -0.4, false);
+        addPropCol(0, -0.4, 3.2, 0.74, 1.02);
       }
 
       if (kind === 'banco') {
@@ -1394,6 +1566,7 @@
       var sodaCanMat = new THREE.MeshBasicMaterial({ color: 0xef4444 });
       var coffeeMat = new THREE.MeshBasicMaterial({ color: 0xd97706 });
       addMeshBox(convGroup, 4.8, 2.25, 0.65, coolerBody, -2.1, 1.15, -1.92, false);
+      addColTo(colArr, ox - 2.1, convZ - 1.92, 4.8, 0.72, 0.14 + 2.28);
       // Glowing Monster Energy shelves + drinks
       for (var ci = 0; ci < 8; ci++) {
         var cxCan = -4.1 + ci * 0.56;
@@ -1408,6 +1581,7 @@
       addMeshBox(convGroup, 0.62, 0.32, 0.44, getStdMat(0xf59e0b, 0.5, 0.1), -2.8, 1.44, 0.35, false);
       addMeshBox(convGroup, 0.62, 0.32, 0.44, getStdMat(0x84cc16, 0.4, 0.2), -2.0, 1.44, 0.35, false);
       addMeshBox(convGroup, 0.62, 0.32, 0.44, getStdMat(0xdc2626, 0.45, 0.1), -1.2, 1.44, 0.35, false);
+      addColTo(colArr, ox - 2.0, convZ + 0.35, 2.6, 0.76, 0.14 + 1.32);
 
       // Checkout Counter + Cash Register + Card Terminal (right side inside store)
       var ckCounterMat = getStdMat(0x475569, 0.50, 0.18);
@@ -1415,6 +1589,7 @@
       addMeshBox(convGroup, 2.66, 0.08, 0.84, amberTrimMat, 2.75, 1.08, -0.55, false);
       addMeshBox(convGroup, 0.56, 0.38, 0.42, getStdMat(0x18181b, 0.4, 0.5), 2.35, 1.26, -0.55, false);
       addMeshBox(convGroup, 0.24, 0.10, 0.30, getStdMat(0x0ea5e9, 0.4, 0.3), 3.15, 1.14, -0.45, false);
+      addColTo(colArr, ox + 2.75, convZ - 0.55, 2.6, 0.82, 0.14 + 1.06);
 
       parent.add(convGroup);
       if (!convenienceStoreInfo) convenienceStoreInfo = {
@@ -2512,6 +2687,7 @@
       skyMat.uniforms.uSunVis.value = sunVis;
       skyMat.uniforms.uMoonVis.value = moonVis;
       skyMat.uniforms.uRain.value = wetness;
+      skyMat.uniforms.uTime.value = windTime;
 
       // Position cratered moon mesh & stars cleanly on sky dome
       moonMesh.visible = moonVis > 0.02 && wetness < 0.85;
@@ -2521,12 +2697,14 @@
       starMat.opacity = nightFactor * (1 - wetness * 0.90) * 0.88;
       starPoints.visible = starMat.opacity > 0.02;
 
-      // Update directional Sun / Moon light + hemisphere + fog (+ lightning burst!)
+      // Update directional Sun / Moon light + hemisphere + fog (+ texel-snapped shadow target!)
       var dirSource = sinS > -0.05 ? activeSunDir : activeMoonDir;
       sun.color.copy(_cSun);
       sun.intensity = (k0.si + (k1.si - k0.si) * t) * (1 - wetness * 0.38 - storminess * 0.30) + lightningFlash * 2.2;
-      sun.target.position.set(fx, 0, fz);
-      sun.position.set(fx + dirSource.x * 65, Math.max(18, dirSource.y * 65), fz + dirSource.z * 65);
+      var snapFx = Math.round(fx / shadowTexelSize) * shadowTexelSize;
+      var snapFz = Math.round(fz / shadowTexelSize) * shadowTexelSize;
+      sun.target.position.set(snapFx, 0, snapFz);
+      sun.position.set(snapFx + dirSource.x * 65, Math.max(18, dirSource.y * 65), snapFz + dirSource.z * 65);
       sun.target.updateMatrixWorld();
       hemi.color.copy(_cHemiT);
       hemi.groundColor.copy(_cHemiB);

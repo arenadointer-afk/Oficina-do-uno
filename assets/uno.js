@@ -57,11 +57,11 @@
     // === PBR Materials ===
     var paintMat = new THREE.MeshPhysicalMaterial({
       color: 0x5E1418,
-      metalness: 0.65,
-      roughness: 0.25,
-      clearcoat: 0.9,
-      clearcoatRoughness: 0.09,
-      envMapIntensity: 1.25,
+      metalness: 0.68,
+      roughness: 0.22,
+      clearcoat: 1.0,
+      clearcoatRoughness: 0.075,
+      envMapIntensity: 1.38,
     });
     var bumperMat = new THREE.MeshStandardMaterial({ color: 0x1b1d20, roughness: 0.88, metalness: 0.04 });
     var darkBayMat = new THREE.MeshStandardMaterial({ color: 0x17181b, roughness: 0.90, metalness: 0.15 });
@@ -389,13 +389,13 @@
                 paintedCount++;
                 return new THREE.MeshPhysicalMaterial({
                   color: 0x5E1418,
-                  metalness: 0.65,
-                  roughness: 0.25,
-                  clearcoat: 0.9,
-                  clearcoatRoughness: 0.08,
+                  metalness: 0.68,
+                  roughness: 0.22,
+                  clearcoat: 1.0,
+                  clearcoatRoughness: 0.075,
                   normalMap: mat.normalMap || null,
                   side: THREE.DoubleSide,
-                  envMapIntensity: 1.3,
+                  envMapIntensity: 1.38,
                 });
               }
               return mat;
@@ -1027,13 +1027,13 @@
         var lOn = st.lightsOn && !st.hlBrokenL;
         var rOn = st.lightsOn && !st.hlBrokenR;
         var nf = typeof st.nightFactor === 'number' ? st.nightFactor : 0.35;
-        headMatL.emissiveIntensity = lOn ? (1.7 + nf * 1.4) : (st.hlBrokenL ? 0.0 : 0.12);
+        headMatL.emissiveIntensity = lOn ? (2.1 + nf * 1.55) : (st.hlBrokenL ? 0.0 : 0.12);
         headMatL.color.setHex(st.hlBrokenL ? 0x26292e : 0xfff4dd);
-        headMatR.emissiveIntensity = rOn ? (1.7 + nf * 1.4) : (st.hlBrokenR ? 0.0 : 0.12);
+        headMatR.emissiveIntensity = rOn ? (2.1 + nf * 1.55) : (st.hlBrokenR ? 0.0 : 0.12);
         headMatR.color.setHex(st.hlBrokenR ? 0x26292e : 0xfff4dd);
-        tailRedMat.emissiveIntensity = st.tlBroken ? 0.0 : (brk ? 1.95 : (st.lightsOn ? (0.45 + nf * 0.45) : 0.15));
+        tailRedMat.emissiveIntensity = st.tlBroken ? 0.0 : (brk ? 2.35 : (st.lightsOn ? (0.55 + nf * 0.55) : 0.15));
         tailRedMat.color.setHex(st.tlBroken ? 0x1e1d1f : 0x7f1d1d);
-        revMat.emissiveIntensity = st.reversing ? 1.6 : 0.0;
+        revMat.emissiveIntensity = st.reversing ? 1.85 : 0.0;
         beamMat.opacity = (lOn || rOn) ? (0.025 + nf * 0.095) : 0.0;
         var spotPow = isLite ? 0 : (7 + nf * 18);
         spots[0].intensity = lOn ? spotPow : 0;
