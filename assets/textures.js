@@ -351,6 +351,27 @@
     return makeTex(c, 3, 1, true, aniso);
   }
 
+  function makeTallFacade(baseHex, aniso) {
+    const s = 256;
+    const c = makeCanvas(s, s);
+    const ctx = c.getContext('2d');
+    ctx.fillStyle = baseHex || '#4e5660';
+    ctx.fillRect(0, 0, s, s);
+    // Floor slab divider bands
+    for (let y = 0; y < s; y += 32) {
+      ctx.fillStyle = 'rgba(20, 16, 14, 0.28)';
+      ctx.fillRect(0, y, s, 4);
+      for (let x = 10; x < s - 10; x += 30) {
+        const lit = hash2(x, y, 811);
+        ctx.fillStyle = lit > 0.62 ? '#f5b855' : lit > 0.35 ? '#203244' : '#141d26';
+        ctx.fillRect(x, y + 8, 20, 18);
+        ctx.fillStyle = 'rgba(255,255,255,0.08)';
+        ctx.fillRect(x, y + 8, 20, 3);
+      }
+    }
+    return makeTex(c, 1, 1, true, aniso);
+  }
+
   window.UnoTex = {
     createAll: function (aniso) {
       const a = Math.min(4, aniso || 2);
@@ -363,11 +384,23 @@
         wallBeige: makeBrickWall('#8d7863', a),
         wallWarm: makeBrickWall('#8b5f4c', a),
         wallBlueGrey: makeBrickWall('#5c6770', a),
+        wallYellow: makeBrickWall('#a8873c', a),
+        wallGreen: makeBrickWall('#4e7861', a),
+        wallBlue: makeBrickWall('#446482', a),
+        wallCoral: makeBrickWall('#9c564a', a),
+        wallCream: makeBrickWall('#a69682', a),
+        tallSlate: makeTallFacade('#4b5563', a),
+        tallSand: makeTallFacade('#7a6b5a', a),
+        tallTerra: makeTallFacade('#734d42', a),
         plate: makeLicensePlate(a),
         badgeFiat: makeUnoBadge('FIAT', '#1b3e78', '#f0f4f8', a),
         badgeUnoS: makeUnoBadge('UNO S', '#16181c', '#e8edf2', a),
         shopSign: makeSign('OFICINA DO UNO', 'MECÂNICA & MANUTENÇÃO', '#1e2024', '#f2b705', '#fff4d6', a),
         postoSign: makeSign('POSTO SOL', 'GASOLINA · AR · ÓLEO', '#16283d', '#f59e0b', '#fff6dc', a),
+        mercadoSign: makeSign('MERCADO', 'LANCHES · PEÇAS · KIT', '#14532d', '#facc15', '#ffffff', a),
+        bancoSign: makeSign('BANCO SOL', 'SAQUE · DEPÓSITO', '#1e293b', '#38bdf8', '#f8fafc', a),
+        roupasSign: makeSign('LOJA ROUPAS', 'ESTILO & BONÉS', '#701a75', '#f472b6', '#fdf4ff', a),
+        garagemSign: makeSign('GARAGEM', 'ESTACIONE & REPARE', '#27272a', '#fb923c', '#ffedd5', a),
         pegboard: makePegboard(a),
         contactShadow: makeContactShadow(),
         smokePuff: makeSmokePuff(),

@@ -71,12 +71,19 @@
     });
     var tireMat = new THREE.MeshStandardMaterial({ color: 0x18191b, roughness: 0.92, metalness: 0.0 });
     var rimMat = new THREE.MeshStandardMaterial({ color: 0x2a2d32, roughness: 0.35, metalness: 0.78 });
-    var headMat = new THREE.MeshStandardMaterial({
+    var headMatL = new THREE.MeshStandardMaterial({
       color: 0xfff4dd, emissive: 0xffd996, emissiveIntensity: 0.25, roughness: 0.15,
     });
+    var headMatR = headMatL.clone();
     var amberMat = new THREE.MeshStandardMaterial({ color: 0xd97706, emissive: 0xd97706, emissiveIntensity: 0.15, roughness: 0.25 });
     var tailRedMat = new THREE.MeshStandardMaterial({ color: 0x7f1d1d, emissive: 0xdc2626, emissiveIntensity: 0.25, roughness: 0.22 });
     var revMat = new THREE.MeshStandardMaterial({ color: 0xd4d8dc, emissive: 0xffffff, emissiveIntensity: 0.0, roughness: 0.2 });
+    // Dark scuff/dent overlay patches (appear visibly when car takes crash damage — works on GLB too!)
+    var dentMat = new THREE.MeshBasicMaterial({ color: 0x1a1514, transparent: true, opacity: 0.0, depthWrite: false, side: THREE.DoubleSide });
+    var dentFront = new THREE.Mesh(new THREE.PlaneGeometry(0.88, 0.34), dentMat);
+    dentFront.position.set(0, 0.54, -1.84); dentFront.rotation.y = Math.PI; body.add(dentFront);
+    var dentHood = new THREE.Mesh(new THREE.PlaneGeometry(0.95, 0.65), dentMat);
+    dentHood.position.set(0, 0.85, -1.25); dentHood.rotation.x = -Math.PI / 2; body.add(dentHood);
 
     // === 1. Lower Body Shell with Real Recessed Left Driver Doorway ===
     // Underbody chassis floor pan
@@ -200,9 +207,9 @@
     addBox(0.42, 0.44, 0.12, intMat, 0.34, 0.74, 0.26, procGroup, false);
     addBox(1.16, 0.34, 0.12, intMat, 0, 0.82, 0.96, procGroup, false);
 
-    // === 5. Matte-Black Wrap-Around Bumpers ===
-    addBox(1.64, 0.21, 0.14, bumperMat, 0, 0.38, 1.83, procGroup);
-    addBox(1.64, 0.21, 0.14, bumperMat, 0, 0.38, -1.83, procGroup);
+    // === 5. Matte-Black Wrap-Around Bumpers (can bend/tilt when damaged!) ===
+    var rearBumper = addBox(1.64, 0.21, 0.14, bumperMat, 0, 0.38, 1.83, procGroup);
+    var frontBumper = addBox(1.64, 0.21, 0.14, bumperMat, 0, 0.38, -1.83, procGroup);
     for (var bx = -1; bx <= 1; bx += 2) {
       addBox(0.06, 0.18, 0.34, bumperMat, bx * 0.80, 0.38, 1.64, procGroup);
       addBox(0.06, 0.18, 0.34, bumperMat, bx * 0.80, 0.38, -1.64, procGroup);
@@ -217,7 +224,7 @@
       slash.rotation.z = -0.32;
     }
     for (var hx = -1; hx <= 1; hx += 2) {
-      addBox(0.30, 0.17, 0.04, headMat, hx * 0.50, 0.61, -1.79, procGroup, false);
+      addBox(0.30, 0.17, 0.04, hx < 0 ? headMatL : headMatR, hx * 0.50, 0.61, -1.79, procGroup, false);
       addBox(0.11, 0.16, 0.04, amberMat, hx * 0.72, 0.61, -1.785, procGroup, false);
     }
     var plateMat = new THREE.MeshStandardMaterial({ map: tex.plate, roughness: 0.45, metalness: 0.15 });
@@ -394,6 +401,38 @@
           model.position.y -= finalBox.min.y;
           model.updateMatrixWorld(true);
 
+          // Automatically detect nose vs rear hatchback via vertex height profile:
+          // The front hood tip (nose) is much lower than the tall rear hatchback roof!
+          var negSumY = 0, negCnt = 0, posSumY = 0, posCnt = 0;
+          var tmpV = new THREE.Vector3();
+          model.traverse(function (ch) {
+            if (!ch.isMesh || !ch.geometry || !ch.geometry.attributes || !ch.geometry.attributes.position) return;
+            var posAttr = ch.geometry.attributes.position;
+            var step = Math.max(1, Math.floor(posAttr.count / 180));
+            for (var vi = 0; vi < posAttr.count; vi += step) {
+              tmpV.fromBufferAttribute(posAttr, vi).applyMatrix4(ch.matrixWorld);
+              if (tmpV.z < -0.55) { negSumY += tmpV.y; negCnt++; }
+              else if (tmpV.z > 0.55) { posSumY += tmpV.y; posCnt++; }
+            }
+          });
+          var negAvgY = negCnt > 0 ? negSumY / negCnt : 0;
+          var posAvgY = posCnt > 0 ? posSumY / posCnt : 0;
+          // If -Z end is taller (rear hatchback), rotate 180 deg so nose faces -Z (forward)!
+          var didFlip = false;
+          if (negAvgY > posAvgY) {
+            model.rotation.y += Math.PI;
+            model.position.set(0, 0, 0);
+            model.updateMatrixWorld(true);
+            var flipBox = new THREE.Box3().setFromObject(model);
+            var flipCenter = new THREE.Vector3();
+            flipBox.getCenter(flipCenter);
+            model.position.x -= flipCenter.x;
+            model.position.z -= flipCenter.z;
+            model.position.y -= flipBox.min.y;
+            model.updateMatrixWorld(true);
+            didFlip = true;
+          }
+
           if (glbGroup) body.remove(glbGroup);
           glbGroup = model;
           body.add(glbGroup);
@@ -401,7 +440,12 @@
           wheelGroup.visible = false;
           usingGlb = true;
 
-          console.log('[Fiat Uno GLB] Carregado com sucesso!', { paintedMeshes: paintedCount });
+          console.log('[Fiat Uno GLB] Carregado com sucesso!', {
+            paintedMeshes: paintedCount,
+            didFlip: didFlip,
+            negAvgY: Number(negAvgY.toFixed(3)),
+            posAvgY: Number(posAvgY.toFixed(3)),
+          });
           if (onStatus) onStatus('Fiat Uno-S 3D real (.glb) carregado!', 'ok');
         },
         function onProgress(xhr) {
@@ -422,6 +466,8 @@
     var st = {
       x: startX || 0,
       y: 0,
+      vy: 0,
+      airborne: false,
       z: startZ || 0,
       yaw: startYaw || 0,
       speed: 0,
@@ -443,7 +489,32 @@
       oil: 68,
       water: 62,
       psi: 24,
+      damage: 0,          // 0..100 bodywork damage
+      hlBrokenL: false,   // left headlight shattered
+      hlBrokenR: false,   // right headlight shattered
     };
+
+    function applyDamage(amt, hitFront, fx) {
+      st.damage = Math.min(100, st.damage + amt);
+      if (hitFront && amt > 8) {
+        if (!st.hlBrokenL && (Math.random() < 0.55 || st.hlBrokenR)) {
+          st.hlBrokenL = true;
+          if (fx) fx.emitCrash(st.x - 0.5 * Math.cos(st.yaw) - 1.7 * Math.sin(st.yaw), st.y + 0.6, st.z + 0.5 * Math.sin(st.yaw) - 1.7 * Math.cos(st.yaw), 0.7);
+        } else if (!st.hlBrokenR) {
+          st.hlBrokenR = true;
+          if (fx) fx.emitCrash(st.x + 0.5 * Math.cos(st.yaw) - 1.7 * Math.sin(st.yaw), st.y + 0.6, st.z - 0.5 * Math.sin(st.yaw) - 1.7 * Math.cos(st.yaw), 0.7);
+        }
+      }
+    }
+
+    function repair() {
+      st.damage = 0;
+      st.hlBrokenL = false;
+      st.hlBrokenR = false;
+      st.oil = Math.max(st.oil, 95);
+      st.water = Math.max(st.water, 95);
+      st.psi = 30;
+    }
 
     // Oriented Bounding Box (OBB) solid collision solver so walking mechanic never clips through the car!
     function collideCircle(cx, cz, r) {
@@ -499,6 +570,8 @@
       getDriverDoorWorldPos: getDriverDoorWorldPos,
       setDoorOpen: function (open) { st.doorTarget = open ? 1 : 0; },
       setEntryDip: function (v) { st.entryDip = v; },
+      applyDamage: applyDamage,
+      repair: repair,
       getHoodWorldPos: function () {
         var v = new THREE.Vector3(0, 0.6, -1.9);
         v.applyAxisAngle(new THREE.Vector3(0, 1, 0), st.yaw);
@@ -520,53 +593,56 @@
         var burnout = 0, skidAmt = 0;
 
         if (driven) {
-          if (input.fwd) thr = 1;
-          else if (input.back) {
-            if (st.speed > 1.2) brk = true;
-            else thr = -1;
+          if (!st.airborne) {
+            if (input.fwd) thr = 1;
+            else if (input.back) {
+              if (st.speed > 1.2) brk = true;
+              else thr = -1;
+            }
+            if (input.brake) { brk = true; handbrake = true; }
           }
-          if (input.brake) { brk = true; handbrake = true; }
 
-          var steerIn = (input.left ? 1 : 0) - (input.right ? 1 : 0);
-          var scaleS = 1 / (1 + Math.abs(st.speed) * 0.048);
-          st.steer += (steerIn * 0.56 * scaleS - st.steer) * Math.min(1, dt * 9.0);
+          var steerIn = typeof input.steer === 'number'
+            ? Math.max(-1, Math.min(1, input.steer))
+            : ((input.left ? 1 : 0) - (input.right ? 1 : 0));
+          var scaleS = 1 / (1 + Math.abs(st.speed) * 0.065);
+          st.steer += (steerIn * 0.50 * scaleS - st.steer) * Math.min(1, dt * (st.airborne ? 2.5 : 8.0));
 
           var hasFuel = st.fuel > 0.05;
-          var health = 0.72 + 0.28 * Math.min(1, Math.min(st.oil, st.water) / 40);
-          var maxSp = (hasFuel ? 30 : 0) * health;
+          var dmgPenalty = 1.0 - (st.damage / 100) * 0.28;
+          var health = (0.72 + 0.28 * Math.min(1, Math.min(st.oil, st.water) / 40)) * dmgPenalty;
+          var maxSp = (hasFuel ? 19.5 : 0) * health;
 
-          // Standing burnout (holding Gas + Handbrake!) or aggressive launch wheelspin!
-          if (thr > 0 && handbrake && hasFuel && Math.abs(st.speed) < 3.5) {
-            burnout = 1.0;
-            skidAmt = 1.0;
-            st.speed *= Math.exp(-6.0 * dt);
-          } else if (thr > 0 && hasFuel && st.speed < maxSp) {
-            if (st.speed >= 0 && st.speed < 7.2) {
-              // Fast burnout launch leaving twin rubber marks!
-              burnout = (1 - st.speed / 7.2) * 0.85;
-              skidAmt = Math.max(skidAmt, burnout * 0.9);
+          if (!st.airborne) {
+            if (thr > 0 && handbrake && hasFuel && Math.abs(st.speed) < 3.0) {
+              burnout = 1.0;
+              skidAmt = 1.0;
+              st.speed *= Math.exp(-6.0 * dt);
+            } else if (thr > 0 && hasFuel && st.speed < maxSp) {
+              if (st.speed >= 0 && st.speed < 4.8) {
+                burnout = (1 - st.speed / 4.8) * 0.78;
+                skidAmt = Math.max(skidAmt, burnout * 0.85);
+              }
+              st.speed += 8.2 * health * dt;
+            } else if (thr < 0 && hasFuel && st.speed > -7.5) {
+              st.speed -= 6.8 * dt;
+            } else if (brk) {
+              var d = (handbrake ? 18 : 15) * dt;
+              if (Math.abs(st.speed) > 2.8) skidAmt = Math.min(1, Math.abs(st.speed) / 11);
+              if (Math.abs(st.speed) <= d) st.speed = 0;
+              else st.speed -= Math.sign(st.speed) * d;
+            } else {
+              st.speed *= Math.exp(-1.15 * dt);
             }
-            st.speed += 14.2 * health * dt;
-          } else if (thr < 0 && hasFuel && st.speed > -10.5) {
-            st.speed -= 10.5 * dt;
-          } else if (brk) {
-            var d = (handbrake ? 22 : 19) * dt;
-            if (Math.abs(st.speed) > 3.0) {
-              skidAmt = Math.min(1, Math.abs(st.speed) / 14);
-            }
-            if (Math.abs(st.speed) <= d) st.speed = 0;
-            else st.speed -= Math.sign(st.speed) * d;
-          } else {
-            st.speed *= Math.exp(-0.92 * dt);
           }
 
           if (Math.abs(st.speed) > 0.2) {
             var dir = st.speed >= 0 ? 1 : -1;
-            var turnF = Math.min(1, Math.abs(st.speed) / 3.6);
-            var driftBoost = handbrake ? 1.38 : 1.0;
-            st.yaw += st.steer * turnF * dir * 2.25 * driftBoost * dt;
-            if (Math.abs(st.steer) > 0.25 && Math.abs(st.speed) > 8.5) {
-              skidAmt = Math.max(skidAmt, Math.min(1, (Math.abs(st.speed) - 6.5) / 12));
+            var turnF = Math.min(1, Math.abs(st.speed) / 3.4);
+            var driftBoost = handbrake ? 1.32 : 1.0;
+            st.yaw += st.steer * turnF * dir * 1.85 * driftBoost * (st.airborne ? 0.16 : 1.0) * dt;
+            if (!st.airborne && Math.abs(st.steer) > 0.28 && Math.abs(st.speed) > 6.8) {
+              skidAmt = Math.max(skidAmt, Math.min(1, (Math.abs(st.speed) - 5.5) / 9.5));
             }
             var dist = Math.abs(st.speed) * dt;
             st.fuel = Math.max(0, st.fuel - dist * 0.0085);
@@ -575,18 +651,18 @@
             st.psi = Math.max(16, st.psi - dist * 0.004);
           }
 
-          sound.updateEngine(hasFuel, Math.min(1, Math.abs(st.speed) / 24 + burnout * 0.55), (thr > 0 ? 1 : 0));
-          if (sound.updateScreech) sound.updateScreech(Math.max(burnout * 0.85, skidAmt * 0.9));
+          sound.updateEngine(hasFuel, Math.min(1, Math.abs(st.speed) / 18 + burnout * 0.5), (thr > 0 ? 1 : 0));
+          if (sound.updateScreech) sound.updateScreech(st.airborne ? 0 : Math.max(burnout * 0.85, skidAmt * 0.9));
         } else {
-          st.speed *= Math.exp(-5.0 * dt);
+          if (!st.airborne) st.speed *= Math.exp(-5.0 * dt);
           st.steer *= Math.exp(-6 * dt);
           sound.updateEngine(false, 0, 0);
           if (sound.updateScreech) sound.updateScreech(0);
         }
 
-        // Emit twin rear tire skid marks & smoke clouds on burnout, hard braking, or drift!
+        // Emit twin rear tire skid marks & smoke clouds on ground only
         st._skidTick = (st._skidTick || 0) - dt;
-        if (fx && driven && (skidAmt > 0.16 || burnout > 0.16) && st._skidTick <= 0) {
+        if (fx && driven && !st.airborne && (skidAmt > 0.16 || burnout > 0.16) && st._skidTick <= 0) {
           st._skidTick = 0.038;
           var cosY = Math.cos(st.yaw), sinY = Math.sin(st.yaw);
           for (var side = -1; side <= 1; side += 2) {
@@ -625,6 +701,8 @@
         st.z = col.z;
         if (hitHard && Math.abs(st.speed) > 1.8) {
           var imp = Math.min(1.4, Math.abs(st.speed) / 14);
+          var dmgAdd = Math.max(4, Math.round(Math.abs(st.speed) * 1.9));
+          applyDamage(dmgAdd, st.speed > 0, fx);
           if (sound.playCrash) sound.playCrash(imp);
           else sound.playBump(imp);
           if (fx) {
@@ -633,18 +711,65 @@
             fx.emitCrash(hx, st.y, hz, imp);
           }
           st.speed *= -0.28;
-          st.pitch += 0.06 * Math.sign(st.speed || 1);
+          st.pitch += 0.08 * Math.sign(st.speed || 1);
         }
-        st.y = world.groundY(st.x, st.z);
 
-        // Enhanced suspension squat (launch/burnout) & nose-dive (braking) + body roll!
-        var tp = brk ? 0.068 : (thr > 0 ? (-0.036 - burnout * 0.032) : 0);
+        // === Real Gravity & Stunt Ramp Flight Physics! ===
+        var baseGround = world.groundY(st.x, st.z);
+        var ramp = world.getRampAt ? world.getRampAt(st.x, st.z) : null;
+        var surfY = ramp ? (baseGround + ramp.y) : baseGround;
+        var rampPitch = 0;
+
+        if (st.airborne) {
+          st.vy -= 19.5 * dt;
+          st.y += st.vy * dt;
+          if (st.y <= surfY) {
+            var landSp = Math.abs(st.vy);
+            st.y = surfY;
+            st.airborne = false;
+            if (landSp > 4.2) {
+              var lImp = Math.min(1.2, landSp / 11);
+              if (sound.playCrash) sound.playCrash(lImp * 0.8);
+              if (fx) fx.emitDustBurst(st.x, st.y + 0.15, st.z, 8);
+              st.pitch += 0.09 * lImp;
+              if (landSp > 9.0) applyDamage(Math.round((landSp - 8) * 3.2), true, fx);
+            }
+            st.vy = 0;
+          }
+        } else if (ramp) {
+          var fwdDot = (-Math.sin(st.yaw) * ramp.dirX + -Math.cos(st.yaw) * ramp.dirZ) * st.speed;
+          if (ramp.edge && fwdDot > 5.5) {
+            st.vy = Math.max(4.5, fwdDot * ramp.slope * 1.38);
+            st.airborne = true;
+            st.y = surfY + 0.12;
+            if (sound.playBeep) sound.playBeep(440, 0.08);
+          } else {
+            st.y = surfY;
+            rampPitch = Math.atan(ramp.slope) * Math.sign(fwdDot || 1);
+          }
+        } else if (st.y > baseGround + 0.28) {
+          st.airborne = true;
+        } else {
+          st.y = baseGround;
+        }
+
+        // Suspension pitch/roll + visible bodywork damage deformation!
+        var airPitch = st.airborne ? Math.max(-0.32, Math.min(0.34, st.vy * 0.032)) : 0;
+        var tp = st.airborne ? airPitch : (ramp ? rampPitch : (brk ? 0.068 : (thr > 0 ? (-0.036 - burnout * 0.032) : 0)));
         var tr = -st.steer * Math.min(Math.abs(st.speed), 18) * 0.0052 + st.entryDip * 0.048;
-        st.pitch += (tp - st.pitch) * Math.min(1, dt * 8);
+        st.pitch += (tp - st.pitch) * Math.min(1, dt * (st.airborne ? 5 : 8));
         st.roll += (tr - st.roll) * Math.min(1, dt * 9);
         st.entryDip *= Math.exp(-5.0 * dt);
 
-        var targetHood = st.hoodOpen ? 1.0 : 0.0;
+        var dmgRatio = st.damage / 100;
+        dentMat.opacity = dmgRatio * 0.72;
+        frontBumper.rotation.z = st.damage > 18 ? dmgRatio * 0.18 : 0;
+        frontBumper.position.z = -1.83 + dmgRatio * 0.08;
+        rearBumper.rotation.z = st.damage > 35 ? -dmgRatio * 0.12 : 0;
+        // Subtle front crumple squash (works visibly on real .glb AND fallback!)
+        body.scale.set(1.0 + dmgRatio * 0.015, 1.0 - dmgRatio * 0.025, 1.0 - dmgRatio * 0.048);
+
+        var targetHood = st.hoodOpen ? 1.0 : (st.damage > 42 ? 0.08 + dmgRatio * 0.07 : 0.0);
         st.hoodAngle += (targetHood - st.hoodAngle) * Math.min(1, dt * 6);
         hoodPivot.rotation.x = st.hoodAngle;
 
@@ -663,21 +788,27 @@
           }
         }
 
-        headMat.emissiveIntensity = st.lightsOn ? 2.8 : 0.15;
-        tailRedMat.emissiveIntensity = brk ? 3.8 : (st.lightsOn ? 1.2 : 0.2);
-        revMat.emissiveIntensity = st.reversing ? 2.4 : 0.0;
-        beamMat.opacity = st.lightsOn ? 0.075 : 0.0;
-        for (var j = 0; j < spots.length; j++) {
-          spots[j].intensity = st.lightsOn && !isLite ? 18 : 0;
-          beams[j].visible = st.lightsOn;
-        }
+        var lOn = st.lightsOn && !st.hlBrokenL;
+        var rOn = st.lightsOn && !st.hlBrokenR;
+        headMatL.emissiveIntensity = lOn ? 1.9 : (st.hlBrokenL ? 0.0 : 0.12);
+        headMatL.color.setHex(st.hlBrokenL ? 0x26292e : 0xfff4dd);
+        headMatR.emissiveIntensity = rOn ? 1.9 : (st.hlBrokenR ? 0.0 : 0.12);
+        headMatR.color.setHex(st.hlBrokenR ? 0x26292e : 0xfff4dd);
+        tailRedMat.emissiveIntensity = brk ? 1.85 : (st.lightsOn ? 0.55 : 0.15);
+        revMat.emissiveIntensity = st.reversing ? 1.6 : 0.0;
+        beamMat.opacity = (lOn || rOn) ? 0.042 : 0.0;
+        spots[0].intensity = lOn && !isLite ? 10 : 0;
+        spots[1].intensity = rOn && !isLite ? 10 : 0;
+        beams[0].visible = lOn;
+        beams[1].visible = rOn;
 
-        var overheat = st.water < 25 || st.oil < 20;
+        var overheat = st.water < 25 || st.oil < 20 || st.damage > 45;
         for (var si = 0; si < steamSprites.length; si++) {
           var item = steamSprites[si];
           item.t = (item.t + dt * 0.55) % 1;
           item.s.visible = overheat;
           if (overheat) {
+            item.s.material.color.setHex(st.damage > 60 ? 0x4b4b4b : 0xe6e6e6);
             item.s.position.y = 0.85 + item.t * 1.15;
             item.s.scale.setScalar(0.35 + item.t * 0.9);
             item.s.material.opacity = (1 - item.t) * 0.48;

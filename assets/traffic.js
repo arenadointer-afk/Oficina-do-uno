@@ -120,14 +120,14 @@
 
       var riderGroup = new THREE.Group();
       var torso = new THREE.Mesh(new THREE.BoxGeometry(0.34, 0.50, 0.22), jacket);
-      torso.position.set(0, 1.15, 0.12); torso.rotation.x = 0.22; torso.castShadow = true; riderGroup.add(torso);
+      torso.position.set(0, 1.12, 0.14); torso.rotation.x = -0.24; torso.castShadow = true; riderGroup.add(torso);
       var head = new THREE.Mesh(new THREE.SphereGeometry(0.14, 10, 8), helmet);
-      head.position.set(0, 1.52, 0.04); head.castShadow = true; riderGroup.add(head);
+      head.position.set(0, 1.48, 0.04); head.castShadow = true; riderGroup.add(head);
       for (var s = -1; s <= 1; s += 2) {
-        var arm = new THREE.Mesh(new THREE.BoxGeometry(0.09, 0.42, 0.09), jacket);
-        arm.position.set(s * 0.20, 1.12, -0.18); arm.rotation.x = 1.05; riderGroup.add(arm);
+        var arm = new THREE.Mesh(new THREE.BoxGeometry(0.09, 0.44, 0.09), jacket);
+        arm.position.set(s * 0.21, 1.09, -0.18); arm.rotation.x = 1.12; riderGroup.add(arm);
         var leg = new THREE.Mesh(new THREE.BoxGeometry(0.11, 0.44, 0.11), darkMat);
-        leg.position.set(s * 0.18, 0.70, 0.04); leg.rotation.x = -0.2; riderGroup.add(leg);
+        leg.position.set(s * 0.18, 0.68, 0.02); leg.rotation.x = 0.65; riderGroup.add(leg);
       }
       bikeBody.add(riderGroup);
       root.add(g);
@@ -242,7 +242,110 @@
       return target;
     }
 
-    function placeOnLane(v, refX, refZ) {
+    // === 4B. Gas Station Attendant (Frentista NPC) ===
+    var attendants = {}; // stationId -> attendant object
+    function makeAttendant(station) {
+      var g = new THREE.Group();
+      addAo(g, 0.95, 0.95);
+      var rig = new THREE.Group();
+      g.add(rig);
+
+      var skin = new THREE.MeshStandardMaterial({ color: 0xc28e6b, roughness: 0.65 });
+      var shirt = new THREE.MeshStandardMaterial({ color: 0x1d4ed8, roughness: 0.78 }); // Posto Sol blue uniform
+      var stripe = new THREE.MeshBasicMaterial({ color: 0xf5b922 });
+      var pants = new THREE.MeshStandardMaterial({ color: 0x1f2937, roughness: 0.88 });
+      var capMat = new THREE.MeshStandardMaterial({ color: 0xd97706, roughness: 0.72 });
+
+      var chest = new THREE.Mesh(new THREE.BoxGeometry(0.38, 0.50, 0.23), shirt);
+      chest.position.y = 1.18; chest.castShadow = true; rig.add(chest);
+      var band = new THREE.Mesh(new THREE.BoxGeometry(0.40, 0.08, 0.24), stripe);
+      band.position.y = 1.16; rig.add(band);
+      var head = new THREE.Mesh(new THREE.SphereGeometry(0.135, 10, 8), skin);
+      head.position.y = 1.58; head.castShadow = true; rig.add(head);
+      var cap = new THREE.Mesh(new THREE.SphereGeometry(0.142, 10, 6, 0, Math.PI * 2, 0, Math.PI * 0.54), capMat);
+      cap.position.y = 1.60; rig.add(cap);
+      var visor = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.025, 0.11), capMat);
+      visor.position.set(0, 1.60, -0.14); rig.add(visor);
+
+      var arms = [], legs = [];
+      for (var s = -1; s <= 1; s += 2) {
+        var ap = new THREE.Group(); ap.position.set(s * 0.24, 1.38, 0);
+        var am = new THREE.Mesh(new THREE.BoxGeometry(0.105, 0.48, 0.105), shirt);
+        am.position.y = -0.22; ap.add(am); rig.add(ap); arms.push(ap);
+
+        var lp = new THREE.Group(); lp.position.set(s * 0.105, 0.92, 0);
+        var lm = new THREE.Mesh(new THREE.BoxGeometry(0.125, 0.86, 0.135), pants);
+        lm.position.y = -0.43; lm.castShadow = true; lp.add(lm); rig.add(lp); legs.push(lp);
+      }
+      // Small fuel nozzle / tool held in right hand when servicing
+      var prop = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.16, 0.24), new THREE.MeshStandardMaterial({ color: 0xe63946, roughness: 0.45 }));
+      prop.position.set(0, -0.44, -0.12);
+      prop.visible = false;
+      arms[1].add(prop);
+
+      root.add(g);
+      return {
+        id: station.id,
+        g: g, rig: rig, arms: arms, legs: legs, prop: prop,
+        homeX: station.x, homeZ: station.z + 1.15,
+        x: station.x, z: station.z + 1.15, yaw: 0,
+        phase: 0,
+        mode: 'idle', // idle | toTarget | working | returnHome
+        targetX: station.x, targetZ: station.z + 1.15,
+        lookX: station.x, lookZ: station.z,
+        timer: 0,
+        serviceKind: null,
+        onComplete: null,
+      };
+    }
+
+    function syncAttendants(stations) {
+      if (!stations) return;
+      var activeIds = {};
+      for (var i = 0; i < stations.length; i++) {
+        var st = stations[i];
+        activeIds[st.id] = true;
+        if (!attendants[st.id]) {
+          attendants[st.id] = makeAttendant(st);
+        }
+      }
+      var ids = Object.keys(attendants);
+      for (var k = 0; k < ids.length; k++) {
+        if (!activeIds[ids[k]]) {
+          root.remove(attendants[ids[k]].g);
+          delete attendants[ids[k]];
+        }
+      }
+    }
+
+    function requestAttendantService(vx, vz, serviceKind, onComplete) {
+      var best = null, bestD = 16;
+      var ids = Object.keys(attendants);
+      for (var i = 0; i < ids.length; i++) {
+        var a = attendants[ids[i]];
+        var d = Math.hypot(a.homeX - vx, a.homeZ - vz);
+        if (d < bestD) { bestD = d; best = a; }
+      }
+      if (!best) {
+        if (onComplete) onComplete();
+        return false;
+      }
+      // Position attendant slightly beside the vehicle (never inside it!)
+      var dx = best.homeX - vx, dz = best.homeZ - vz;
+      var dist = Math.hypot(dx, dz) || 1;
+      best.targetX = vx + (dx / dist) * 1.45;
+      best.targetZ = vz + (dz / dist) * 1.45;
+      best.lookX = vx; best.lookZ = vz;
+      best.mode = 'toTarget';
+      best.serviceKind = serviceKind;
+      best.timer = serviceKind === 'fuel' ? 1.85 : 1.55;
+      best.onComplete = onComplete;
+      best.prop.material.color.setHex(serviceKind === 'oil' ? 0xf59e0b : serviceKind === 'air' ? 0x38bdf8 : 0xdc2626);
+      best.prop.visible = true;
+      return true;
+    }
+
+    function placeOnLane(v, refX, refZ, focusYaw, focusSpeed, initial) {
       v.fallen = false;
       v.fallAngle = 0;
       v.hasRider = v.kind !== 'car';
@@ -253,29 +356,43 @@
       v.bikeBody.rotation.z = 0;
       v.bikeBody.position.y = 0;
 
-      var axis = Math.random() < 0.55 ? 'x' : 'z';
-      var dir = Math.random() < 0.5 ? 1 : -1;
-      if (axis === 'x') {
-        var m = Math.round((refZ - 2) / 32) + (Math.random() < 0.5 ? 0 : (Math.random() < 0.5 ? 1 : -1));
-        var rz = 2 + m * 32;
-        var laneOffset = v.kind === 'bike' ? 5.6 : 3.4;
-        v.axis = 'x'; v.dir = dir;
-        v.x = refX + (Math.random() - 0.5) * 100;
-        v.z = rz + (dir > 0 ? laneOffset : -laneOffset);
-        v.yaw = dir > 0 ? -Math.PI / 2 : Math.PI / 2;
-      } else {
-        var k = Math.round((refX + 22) / 64);
-        var rx = -22 + k * 64;
-        var laneOffsetZ = v.kind === 'bike' ? 5.6 : 3.4;
-        v.axis = 'z'; v.dir = dir;
-        v.x = rx + (dir > 0 ? -laneOffsetZ : laneOffsetZ);
-        v.z = refZ + (Math.random() - 0.5) * 100;
-        v.yaw = dir > 0 ? Math.PI : 0;
+      // Bias spawn far ahead into sunset fog when moving fast (prevents jarring pop-in!)
+      var fYaw = focusYaw || 0;
+      var fSp = Math.abs(focusSpeed || 0);
+      var fwdX = -Math.sin(fYaw), fwdZ = -Math.cos(fYaw);
+      var minSafe = initial ? 22 : (fSp > 6 ? 76 : 64);
+      var farBias = initial ? 0 : (fSp > 6 ? 88 : 68);
+      var bestX = refX + fwdX * 86, bestZ = refZ + fwdZ * 86, bestAxis = 'x', bestDir = 1, bestYaw = -Math.PI / 2;
+
+      for (var tries = 0; tries < 10; tries++) {
+        var anchorX = refX + fwdX * farBias * (initial ? 0 : 0.72);
+        var anchorZ = refZ + fwdZ * farBias * (initial ? 0 : 0.72);
+        var axis = Math.random() < 0.55 ? 'x' : 'z';
+        var dir = Math.random() < 0.5 ? 1 : -1;
+        var tx, tz, ty;
+        if (axis === 'x') {
+          var m = Math.round((anchorZ - 2) / 32) + Math.floor((Math.random() - 0.5) * 2.4);
+          var rz = 2 + m * 32;
+          var laneOffset = v.kind === 'bike' ? 5.6 : 3.4;
+          tx = anchorX + (Math.random() - 0.5) * (initial ? 110 : 120);
+          tz = rz + (dir > 0 ? laneOffset : -laneOffset);
+          ty = dir > 0 ? -Math.PI / 2 : Math.PI / 2;
+        } else {
+          var k = Math.round((anchorX + 22) / 64);
+          var rx = -22 + k * 64;
+          var laneOffsetZ = v.kind === 'bike' ? 5.6 : 3.4;
+          tx = rx + (dir > 0 ? -laneOffsetZ : laneOffsetZ);
+          tz = anchorZ + (Math.random() - 0.5) * (initial ? 110 : 120);
+          ty = dir > 0 ? Math.PI : 0;
+        }
+        if (Math.hypot(tx - refX, tz - refZ) >= minSafe) {
+          bestX = tx; bestZ = tz; bestAxis = axis; bestDir = dir; bestYaw = ty;
+          break;
+        }
+        bestX = tx; bestZ = tz; bestAxis = axis; bestDir = dir; bestYaw = ty;
       }
-      if (Math.hypot(v.x - refX, v.z - refZ) < 16) {
-        if (v.axis === 'x') v.x += (v.x >= refX ? 1 : -1) * 24;
-        else v.z += (v.z >= refZ ? 1 : -1) * 24;
-      }
+
+      v.x = bestX; v.z = bestZ; v.axis = bestAxis; v.dir = bestDir; v.yaw = bestYaw;
       v.curSpeed = v.baseSpeed;
     }
 
@@ -320,24 +437,38 @@
           fallAngle: 0,
           parked: false,
           playerDriven: false,
+          // Service vitals per vehicle type (moto = fuel+oil+psi, car = fuel+oil+psi, bike = psi only!)
+          fuel: sp.kind === 'moto' ? 8.5 : (sp.kind === 'car' ? 28 : 0),
+          maxFuel: sp.kind === 'moto' ? 14 : (sp.kind === 'car' ? 45 : 0),
+          oil: sp.kind === 'bike' ? 0 : 64,
+          psi: sp.kind === 'bike' ? 28 : 24,
+          maxPsi: sp.kind === 'bike' ? 45 : (sp.kind === 'moto' ? 32 : 30),
         };
-        placeOnLane(v, 0, -2);
+        placeOnLane(v, 0, -2, 0, 0, true);
         vehicles.push(v);
       }
     }
 
-    function placePedOnSidewalk(p, refX, refZ) {
+    function placePedOnSidewalk(p, refX, refZ, focusYaw, focusSpeed, initial) {
       p.fallen = false; p.fallTimer = 0; p.fallAngle = 0; p.vx = 0; p.vz = 0;
       p.rig.rotation.x = 0; p.rig.position.y = 0;
-      var m = Math.round((refZ - 2) / 32) + (Math.random() < 0.5 ? 0 : (Math.random() < 0.5 ? 1 : -1));
-      var side = Math.random() < 0.5 ? 8.3 : -8.3;
-      p.z = 2 + m * 32 + side + (Math.random() - 0.5) * 1.1;
-      p.x = refX + (Math.random() - 0.5) * 74;
+      var fYaw = focusYaw || 0;
+      var fSp = Math.abs(focusSpeed || 0);
+      var fwdX = -Math.sin(fYaw), fwdZ = -Math.cos(fYaw);
+      var anchorX = refX + (initial ? 0 : fwdX * (fSp > 5 ? 62 : 46));
+      var anchorZ = refZ + (initial ? 0 : fwdZ * (fSp > 5 ? 62 : 46));
+      var minSafe = initial ? 8 : 50;
+      for (var tries = 0; tries < 8; tries++) {
+        var m = Math.round((anchorZ - 2) / 32) + Math.floor((Math.random() - 0.5) * 2.2);
+        var side = Math.random() < 0.5 ? 8.3 : -8.3;
+        var tz = 2 + m * 32 + side + (Math.random() - 0.5) * 1.1;
+        var tx = anchorX + (Math.random() - 0.5) * (initial ? 78 : 88);
+        if (Math.abs(tx) < 9.5 && tz > -22 && tz < -7) tx += (tx >= 0 ? 12 : -12);
+        p.x = tx; p.z = tz;
+        if (Math.hypot(tx - refX, tz - refZ) >= minSafe) break;
+      }
       p.dir = Math.random() < 0.5 ? 1 : -1;
       p.yaw = p.dir > 0 ? -Math.PI / 2 : Math.PI / 2;
-      if (Math.abs(p.x) < 9.5 && p.z > -22 && p.z < -7) {
-        p.x += (p.x >= 0 ? 12 : -12);
-      }
     }
 
     function spawnPeds() {
@@ -354,7 +485,7 @@
           x: 0, z: 0, dir: 1, yaw: 0,
           fallen: false, fallTimer: 0, fallAngle: 0, vx: 0, vz: 0,
         };
-        placePedOnSidewalk(p, 4, 2);
+        placePedOnSidewalk(p, 4, 2, 0, 0, true);
         peds.push(p);
       }
     }
@@ -393,7 +524,63 @@
       if (sound && sound.playBikeCrash) sound.playBikeCrash();
     }
 
-    function update(dt, focusX, focusZ, playerPos, mechState, world, fx, sound) {
+    function update(dt, focusX, focusZ, focusYaw, focusSpeed, playerPos, mechState, world, fx, sound) {
+      if (world && world.getGasStations) syncAttendants(world.getGasStations());
+
+      // Update uniformed gas station attendants (frentistas)
+      var attIds = Object.keys(attendants);
+      for (var ai = 0; ai < attIds.length; ai++) {
+        var a = attendants[attIds[ai]];
+        var distToTgt = Math.hypot(a.targetX - a.x, a.targetZ - a.z);
+        if (a.mode === 'toTarget' || a.mode === 'returnHome') {
+          var tx = a.mode === 'toTarget' ? a.targetX : a.homeX;
+          var tz = a.mode === 'toTarget' ? a.targetZ : a.homeZ;
+          var dxA = tx - a.x, dzA = tz - a.z;
+          var dA = Math.hypot(dxA, dzA);
+          if (dA > 0.25) {
+            var sp = 2.6;
+            a.x += (dxA / dA) * Math.min(dA, sp * dt);
+            a.z += (dzA / dA) * Math.min(dA, sp * dt);
+            a.yaw = Math.atan2(-dxA, -dzA);
+            a.phase += dt * 7.5;
+            var swA = Math.sin(a.phase) * 0.45;
+            a.legs[0].rotation.x = swA; a.legs[1].rotation.x = -swA;
+            a.arms[0].rotation.x = -swA * 0.7; a.arms[1].rotation.x = a.mode === 'toTarget' ? 0.55 : swA * 0.7;
+          } else {
+            if (a.mode === 'toTarget') {
+              a.mode = 'working';
+              a.yaw = Math.atan2(-(a.lookX - a.x), -(a.lookZ - a.z));
+            } else {
+              a.mode = 'idle';
+              a.yaw = 0;
+              a.prop.visible = false;
+              a.legs[0].rotation.x = 0; a.legs[1].rotation.x = 0;
+              a.arms[0].rotation.x = 0; a.arms[1].rotation.x = 0;
+            }
+          }
+        } else if (a.mode === 'working') {
+          a.timer -= dt;
+          a.phase += dt * 8.0;
+          a.legs[0].rotation.x *= 0.85; a.legs[1].rotation.x *= 0.85;
+          a.arms[1].rotation.x = 0.95 + Math.sin(a.phase) * 0.28;
+          a.arms[0].rotation.x = 0.55 - Math.sin(a.phase * 0.8) * 0.14;
+          if (a.timer <= 0) {
+            var cb = a.onComplete;
+            a.onComplete = null;
+            if (cb) cb();
+            a.mode = 'returnHome';
+            a.targetX = a.homeX; a.targetZ = a.homeZ;
+          }
+        } else {
+          a.phase += dt * 1.4;
+          a.arms[0].rotation.x = Math.sin(a.phase) * 0.04;
+          a.arms[1].rotation.x = -Math.sin(a.phase) * 0.04;
+        }
+        a.g.position.set(a.x, world.groundY(a.x, a.z), a.z);
+        a.g.rotation.y = a.yaw;
+        void distToTgt;
+      }
+
       for (var i = 0; i < vehicles.length; i++) {
         var v = vehicles[i];
         if (v.playerDriven) continue; // Controlled directly by player in game.js!
@@ -409,12 +596,12 @@
           v.bikeBody.position.y = 0;
         }
 
-        // Only recycle AI vehicles (keep parked/fallen vehicles nearby so player can mount them!)
-        if (!v.parked && !v.fallen && (Math.abs(v.x - focusX) > 84 || Math.abs(v.z - focusZ) > 84)) {
-          placeOnLane(v, focusX, focusZ);
+        // Generous recycle radius beyond sunset fog so vehicles glide out of haze instead of popping!
+        if (!v.parked && !v.fallen && (Math.abs(v.x - focusX) > 122 || Math.abs(v.z - focusZ) > 122)) {
+          placeOnLane(v, focusX, focusZ, focusYaw, focusSpeed, false);
         }
-        if (v.parked && (Math.abs(v.x - focusX) > 120 || Math.abs(v.z - focusZ) > 120)) {
-          placeOnLane(v, focusX, focusZ);
+        if (v.parked && (Math.abs(v.x - focusX) > 145 || Math.abs(v.z - focusZ) > 145)) {
+          placeOnLane(v, focusX, focusZ, focusYaw, focusSpeed, false);
         }
 
         if (!v.parked && !v.fallen) {
@@ -467,8 +654,8 @@
       // Update pedestrians & fallen NPCs
       for (var p = 0; p < peds.length; p++) {
         var pd = peds[p];
-        if (!pd.fallen && (Math.abs(pd.x - focusX) > 64 || Math.abs(pd.z - focusZ) > 64)) {
-          placePedOnSidewalk(pd, focusX, focusZ);
+        if (!pd.fallen && (Math.abs(pd.x - focusX) > 96 || Math.abs(pd.z - focusZ) > 96)) {
+          placePedOnSidewalk(pd, focusX, focusZ, focusYaw, focusSpeed, false);
         }
 
         if (pd.fallen) {
@@ -644,7 +831,9 @@
       findNearestRideable: findNearestRideable,
       hijackVehicle: hijackVehicle,
       releaseVehicle: releaseVehicle,
-      getCounts: function () { return { vehicles: vehicles.length, peds: peds.length }; },
+      requestAttendantService: requestAttendantService,
+      getVehicles: function () { return vehicles; },
+      getCounts: function () { return { vehicles: vehicles.length, peds: peds.length, attendants: Object.keys(attendants).length }; },
     };
   }
 

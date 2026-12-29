@@ -96,7 +96,8 @@
   var elapsed = 0;
 
   var keys = {};
-  var touchDrive = { fwd: false, back: false, left: false, right: false, brake: false };
+  var touchDrive = { fwd: false, back: false, brake: false };
+  var driveJoyX = 0; // Free Fire circular analog steering (-1 right..+1 left)
   var joyVec = { x: 0, y: 0 };
 
   // DOM References
@@ -112,6 +113,12 @@
   var vOil = $('v-oil');
   var vWater = $('v-water');
   var vPsi = $('v-psi');
+  var vDmg = $('v-dmg');
+  var chipFuel = $('chip-fuel');
+  var chipOil = $('chip-oil');
+  var chipWater = $('chip-water');
+  var chipPsi = $('chip-psi');
+  var chipDmg = $('chip-dmg');
   var msgEl = $('msg');
   var promptBar = $('prompt-bar');
   var btnEnter = $('btn-enter');
@@ -120,12 +127,32 @@
   var btnOil = $('btn-oil');
   var btnWater = $('btn-water');
   var btnAir = $('btn-air');
+  var btnRepair = $('btn-repair');
+  var poiPanel = $('poi-panel');
+  var btnPoiA = $('btn-poi-a');
+  var btnPoiB = $('btn-poi-b');
   var fuelPanel = $('fuel-panel');
+  var btnFuel10 = $('btn-fuel-10');
+  var btnFuel20 = $('btn-fuel-20');
+  var btnFuelFull = $('btn-fuel-full');
   var driveControls = $('drive-controls');
   var walkControls = $('walk-controls');
   var btnLights = $('btn-lights');
   var btnQuality = $('btn-quality');
   var btnMute = $('btn-mute');
+  var minimapWrap = $('minimap-wrap');
+  var minimapCanvas = $('minimap');
+  var minimapCtx = minimapCanvas ? minimapCanvas.getContext('2d') : null;
+  var serviceBusy = false;
+  var bankBalance = 180;
+  var outfitIdx = 0;
+  var outfits = [
+    { name: 'Mecânico Clássico', overall: 0x20354f, shirt: 0x5c646d, cap: 0x7c1c22 },
+    { name: 'Piloto Vinho', overall: 0x1c1d21, shirt: 0x8f1d22, cap: 0xf2b705 },
+    { name: 'Urbano Verde', overall: 0x2f483b, shirt: 0xe5e7eb, cap: 0x1d4ed8 },
+    { name: 'Rua Amarelo', overall: 0x3b352c, shirt: 0xeab308, cap: 0x18181b },
+  ];
+  var activePoi = null;
 
   function showMsg(txt, dur) {
     msgEl.textContent = txt;
@@ -253,16 +280,54 @@
     syncUI();
   }
 
+  function getServiceVehicle() {
+    if (driving && activeKind !== 'uno' && hijacked) {
+      return { kind: activeKind, target: hijacked, isUno: false };
+    }
+    return { kind: 'uno', target: uno.state, isUno: true };
+  }
+
+  function isVehicleStopped(svc) {
+    var sp = svc.isUno ? uno.state.speed : hijackedState.speed;
+    return !driving || Math.abs(sp) < 1.8;
+  }
+
+  function runStationOrShopService(serviceKind, startMsg, finishFn) {
+    if (serviceBusy) return showMsg('Aguarde o frentista terminar o serviço...', 1.6);
+    var svc = getServiceVehicle();
+    var pos = svc.target;
+    if (world.nearAnyStation && world.nearAnyStation(pos.x, pos.z) && traffic.requestAttendantService) {
+      serviceBusy = true;
+      showMsg(startMsg, 2.2);
+      traffic.requestAttendantService(pos.x, pos.z, serviceKind, function () {
+        serviceBusy = false;
+        finishFn();
+        syncUI();
+      });
+    } else {
+      finishFn();
+      syncUI();
+    }
+  }
+
   function doOil() {
     sound.unlock();
-    var s = uno.state;
+    var svc = getServiceVehicle();
+    if (svc.kind === 'bike') return showMsg('Bicicleta não usa óleo — só calibrar pneu!', 2.0);
+    if (!isVehicleStopped(svc)) return showMsg('Pare o veículo completamente para trocar o óleo.', 2.0);
+    var s = svc.target;
+    var cost = svc.kind === 'moto' ? 25 : 35;
     if (s.oil >= 98) return showMsg('Óleo já está no nível máximo!', 2.0);
-    if (money < 35) return showMsg('Dinheiro insuficiente (R$ 35).', 2.0);
-    money -= 35; s.oil = 100; sound.playOil();
-    showMsg('Óleo verificado e completado (100%)! -R$ 35', 2.6); syncUI();
+    if (money < cost) return showMsg('Dinheiro insuficiente (R$ ' + cost + ').', 2.0);
+    runStationOrShopService('oil', 'Frentista trocando o óleo...', function () {
+      money -= cost; s.oil = 100; sound.playOil();
+      showMsg('Óleo trocado (100%)! -R$ ' + cost, 2.6);
+    });
   }
   function doWater() {
     sound.unlock();
+    var svc = getServiceVehicle();
+    if (svc.kind !== 'uno') return showMsg('Radiador disponível para o Fiat Uno-S.', 2.0);
     var s = uno.state;
     if (s.water >= 98) return showMsg('Água do radiador já está cheia!', 2.0);
     s.water = 100; sound.playWater();
@@ -270,54 +335,205 @@
   }
   function doAir() {
     sound.unlock();
-    var s = uno.state;
-    if (s.psi >= 29.8) return showMsg('Os 4 pneus já estão calibrados (30 PSI).', 2.0);
-    s.psi = 30; sound.playAir();
-    showMsg('Pneus calibrados em 30 PSI!', 2.4); syncUI();
+    var svc = getServiceVehicle();
+    if (!isVehicleStopped(svc)) return showMsg('Pare o veículo para calibrar os pneus.', 2.0);
+    var s = svc.target;
+    var maxPsi = svc.isUno ? 30 : (s.maxPsi || 30);
+    if (s.psi >= maxPsi - 0.3) return showMsg('Pneus já estão calibrados (' + maxPsi + ' PSI)!', 2.0);
+    runStationOrShopService('air', 'Frentista calibrando os pneus...', function () {
+      s.psi = maxPsi; sound.playAir();
+      showMsg('Pneus calibrados em ' + maxPsi + ' PSI!', 2.4);
+    });
   }
   function doFuel(liters) {
     sound.unlock();
-    var s = uno.state;
-    var room = s.maxFuel - s.fuel;
-    if (room < 0.4) return showMsg('Tanque já está cheio!', 2.0);
+    var svc = getServiceVehicle();
+    if (svc.kind === 'bike') return showMsg('Bicicleta não usa combustível — só encher pneu!', 2.0);
+    if (!isVehicleStopped(svc)) return showMsg('Pare o veículo para abastecer no posto.', 2.0);
+    var s = svc.target;
+    var room = (s.maxFuel || 45) - (s.fuel || 0);
+    if (room < 0.3) return showMsg('Tanque já está cheio!', 2.0);
     var add = Math.min(room, liters);
     var cost = Math.round(add * 5.8);
     if (money < cost) return showMsg('Saldo insuficiente (R$ ' + cost + ').', 2.0);
-    money -= cost; s.fuel += add;
-    sound.playBeep(760, 0.14);
-    setTimeout(function () { sound.playBeep(980, 0.16); }, 130);
-    showMsg('Abastecido +' + add.toFixed(1) + ' L (-R$ ' + cost + ')', 2.6); syncUI();
+    runStationOrShopService('fuel', 'Frentista abastecendo +' + add.toFixed(1) + ' L...', function () {
+      money -= cost; s.fuel = Math.min(s.maxFuel, (s.fuel || 0) + add);
+      sound.playBeep(760, 0.14);
+      setTimeout(function () { sound.playBeep(980, 0.16); }, 130);
+      showMsg('Abastecido +' + add.toFixed(1) + ' L (-R$ ' + cost + ')', 2.6);
+    });
+  }
+
+  function doRepair() {
+    sound.unlock();
+    var s = uno.state;
+    if (s.damage <= 0.5 && !s.hlBrokenL && !s.hlBrokenR) {
+      return showMsg('Lataria e faróis do Uno-S já estão perfeitos!', 2.0);
+    }
+    var cost = Math.max(20, Math.round(s.damage * 0.7));
+    if (money < cost) return showMsg('Dinheiro insuficiente (R$ ' + cost + ').', 2.0);
+    money -= cost;
+    if (uno.repair) uno.repair();
+    sound.playBeep(680, 0.12);
+    setTimeout(function () { sound.playBeep(920, 0.14); }, 110);
+    showMsg('Uno-S reparado! Faróis e lataria novos (-R$ ' + cost + ')', 2.8);
+    syncUI();
+  }
+
+  function handlePoiAction(slot) {
+    sound.unlock();
+    if (!activePoi) return;
+    if (activePoi.kind === 'mercado') {
+      if (slot === 0) {
+        if (money < 15) return showMsg('Dinheiro insuficiente (R$ 15).', 2.0);
+        money -= 15; uno.state.water = 100; sound.playWater();
+        showMsg('Água mineral & lanche comprados! Radiador cheio (-R$ 15)', 2.4);
+      } else {
+        if (money < 40) return showMsg('Dinheiro insuficiente (R$ 40).', 2.0);
+        money -= 40; if (uno.repair) uno.repair(); sound.playBeep(820, 0.15);
+        showMsg('Kit de reparo aplicado! Uno-S 100% (-R$ 40)', 2.5);
+      }
+    } else if (activePoi.kind === 'banco') {
+      if (slot === 0) {
+        if (bankBalance < 50) return showMsg('Saldo no banco insuficiente.', 2.0);
+        bankBalance -= 50; money += 50; sound.playBeep(940, 0.12);
+        showMsg('Saque de R$ 50! Carteira: R$ ' + Math.round(money) + ' · Banco: R$ ' + bankBalance, 2.8);
+      } else {
+        if (money < 50) return showMsg('Você precisa de R$ 50 para depositar.', 2.0);
+        money -= 50; bankBalance += 55; sound.playBeep(720, 0.12);
+        showMsg('Depósito + bônus! Banco: R$ ' + bankBalance, 2.8);
+      }
+    } else if (activePoi.kind === 'roupas') {
+      outfitIdx = (outfitIdx + 1) % outfits.length;
+      var o = outfits[outfitIdx];
+      if (mech.setOutfit) mech.setOutfit(o.overall, o.shirt, o.cap);
+      sound.playBeep(760, 0.10);
+      showMsg('Visual trocado: ' + o.name + '!', 2.4);
+    } else if (activePoi.kind === 'garagem') {
+      if (slot === 0) {
+        doRepair();
+      } else {
+        uno.state.speed = 0;
+        sound.playDoor(false);
+        showMsg('Veículo guardado em segurança na Garagem!', 2.4);
+      }
+    }
+    syncUI();
   }
 
   function syncUI() {
+    var svc = getServiceVehicle();
     var s = uno.state;
+    var vs = svc.target;
     hudMoney.textContent = 'R$ ' + Math.round(money);
-    vFuel.textContent = Math.round((s.fuel / s.maxFuel) * 100) + '%';
-    vOil.textContent = Math.round(s.oil) + '%';
-    vWater.textContent = Math.round(s.water) + '%';
-    vPsi.textContent = Math.round(s.psi) + ' PSI';
-    vFuel.style.color = s.fuel < 9 ? '#f87171' : '#fbbf24';
-    vOil.style.color = s.oil < 25 ? '#f87171' : '#a3e635';
-    vWater.style.color = s.water < 25 ? '#f87171' : '#38bdf8';
-    vPsi.style.color = s.psi < 22 ? '#f87171' : '#e2e8f0';
+    if (minimapWrap) minimapWrap.style.display = started ? 'block' : 'none';
+
+    var bodyIntegrity = Math.max(0, Math.round(100 - (s.damage || 0)));
+    if (chipDmg && vDmg) {
+      chipDmg.style.display = (!driving || activeKind === 'uno') ? 'block' : 'none';
+      vDmg.textContent = bodyIntegrity + '%';
+      vDmg.style.color = bodyIntegrity < 50 ? '#f87171' : bodyIntegrity < 80 ? '#fbbf24' : '#4ade80';
+    }
+
+    if (driving && svc.kind === 'bike') {
+      chipFuel.style.display = 'none';
+      chipOil.style.display = 'none';
+      chipWater.style.display = 'none';
+      chipPsi.style.display = 'block';
+      vPsi.textContent = Math.round(vs.psi || 30) + ' PSI';
+      vPsi.style.color = (vs.psi || 30) < 28 ? '#f87171' : '#e2e8f0';
+    } else if (driving && svc.kind === 'moto') {
+      chipFuel.style.display = 'block';
+      chipOil.style.display = 'block';
+      chipWater.style.display = 'none';
+      chipPsi.style.display = 'block';
+      vFuel.textContent = Math.round(((vs.fuel || 0) / (vs.maxFuel || 14)) * 100) + '%';
+      vOil.textContent = Math.round(vs.oil || 0) + '%';
+      vPsi.textContent = Math.round(vs.psi || 24) + ' PSI';
+      vFuel.style.color = (vs.fuel || 0) < 3 ? '#f87171' : '#fbbf24';
+      vOil.style.color = (vs.oil || 0) < 25 ? '#f87171' : '#a3e635';
+      vPsi.style.color = (vs.psi || 24) < 22 ? '#f87171' : '#e2e8f0';
+    } else {
+      chipFuel.style.display = 'block';
+      chipOil.style.display = 'block';
+      chipWater.style.display = svc.kind === 'car' ? 'none' : 'block';
+      chipPsi.style.display = 'block';
+      vFuel.textContent = Math.round((vs.fuel / (vs.maxFuel || 45)) * 100) + '%';
+      vOil.textContent = Math.round(vs.oil) + '%';
+      vWater.textContent = Math.round(s.water) + '%';
+      vPsi.textContent = Math.round(vs.psi) + ' PSI';
+      vFuel.style.color = vs.fuel < 9 ? '#f87171' : '#fbbf24';
+      vOil.style.color = vs.oil < 25 ? '#f87171' : '#a3e635';
+      vWater.style.color = s.water < 25 ? '#f87171' : '#38bdf8';
+      vPsi.style.color = vs.psi < 22 ? '#f87171' : '#e2e8f0';
+    }
 
     driveControls.style.display = started && driving ? 'block' : 'none';
     walkControls.style.display = started && !driving ? 'block' : 'none';
     hudSpeedo.style.display = started && driving ? 'block' : 'none';
-    btnLights.textContent = s.lightsOn ? 'Faróis: ON' : 'Faróis: OFF';
+    btnLights.textContent = s.lightsOn ? 'FAROL' : 'OFF';
     btnLights.classList.toggle('active', s.lightsOn);
+
+    // Contextual City POI panel (Mercado, Banco, Loja de Roupas, Garagem)
+    var refEnt = getActiveEntity();
+    activePoi = started && world.findNearPOI ? world.findNearPOI(refEnt.x, refEnt.z, 5.4) : null;
+    if (activePoi && !doorSeq && (!driving || activePoi.kind === 'garagem')) {
+      poiPanel.style.display = 'flex';
+      if (activePoi.kind === 'mercado') {
+        btnPoiA.textContent = 'Mercado: Água (R$15)';
+        btnPoiB.textContent = 'Kit Reparo (R$40)';
+        btnPoiB.style.display = 'inline-block';
+      } else if (activePoi.kind === 'banco') {
+        btnPoiA.textContent = 'Sacar R$50';
+        btnPoiB.textContent = 'Depositar R$50';
+        btnPoiB.style.display = 'inline-block';
+      } else if (activePoi.kind === 'roupas') {
+        btnPoiA.textContent = 'Trocar Roupa';
+        btnPoiB.style.display = 'none';
+      } else if (activePoi.kind === 'garagem') {
+        btnPoiA.textContent = 'Reparar na Garagem';
+        btnPoiB.textContent = 'Guardar Veículo';
+        btnPoiB.style.display = 'inline-block';
+      }
+    } else {
+      poiPanel.style.display = 'none';
+    }
 
     if (driving) {
       var ref = getActiveEntity();
-      var isUno = activeKind === 'uno';
-      var nearPump = isUno && world.nearAnyPump(ref.x, ref.z);
-      var nearAir = isUno && world.nearAnyAir(ref.x, ref.z);
-      fuelPanel.style.display = nearPump ? 'flex' : 'none';
-      maintPanel.style.display = nearAir ? 'flex' : 'none';
-      if (nearAir) {
+      var curSp = activeKind === 'uno' ? uno.state.speed : hijackedState.speed;
+      var stopped = Math.abs(curSp) < 1.8;
+      var nearPump = world.nearAnyPump(ref.x, ref.z);
+      var nearAir = world.nearAnyAir(ref.x, ref.z);
+      var nearStation = world.nearAnyStation ? world.nearAnyStation(ref.x, ref.z) : (nearPump || nearAir);
+      var dShopD = dist2(ref.x, ref.z, world.zones.shop.x, world.zones.shop.z);
+
+      if (activeKind === 'bike') {
+        fuelPanel.style.display = 'none';
+        var showBikeAir = stopped && (nearAir || nearStation || dShopD < 8.5);
+        maintPanel.style.display = showBikeAir ? 'flex' : 'none';
         btnOil.style.display = 'none';
         btnWater.style.display = 'none';
-        btnAir.style.display = 'inline-block';
+        btnRepair.style.display = 'none';
+        btnAir.style.display = showBikeAir ? 'inline-block' : 'none';
+        btnAir.textContent = 'Encher Pneu';
+      } else {
+        var isMoto = activeKind === 'moto';
+        var showFuel = stopped && nearPump;
+        var showOil = stopped && (nearPump || nearStation || dShopD < 8.5);
+        var showAir = stopped && (nearAir || nearStation || dShopD < 8.5);
+        var showRep = stopped && activeKind === 'uno' && dShopD < 8.5 && (s.damage > 0 || s.hlBrokenL || s.hlBrokenR);
+        fuelPanel.style.display = showFuel ? 'flex' : 'none';
+        btnFuel10.textContent = isMoto ? '+5 L' : '+10 L';
+        btnFuel20.textContent = isMoto ? '+10 L' : '+20 L';
+        btnFuelFull.textContent = 'Encher Tanque';
+        maintPanel.style.display = (showOil || showAir || showRep) ? 'flex' : 'none';
+        btnOil.style.display = showOil ? 'inline-block' : 'none';
+        btnOil.textContent = isMoto ? 'Óleo Moto (R$25)' : 'Óleo (R$35)';
+        btnWater.style.display = 'none';
+        btnRepair.style.display = showRep ? 'inline-block' : 'none';
+        btnAir.style.display = showAir ? 'inline-block' : 'none';
+        btnAir.textContent = 'Calibrar Pneus';
       }
       promptBar.style.display = 'none';
       return;
@@ -345,9 +561,14 @@
     var showMaint = started && !doorSeq && (s.hoodOpen || (dShop < 9.5 && dUno < 8.5) || nearAirW);
     maintPanel.style.display = showMaint ? 'flex' : 'none';
     btnOil.style.display = (s.hoodOpen || dShop < 9.5) ? 'inline-block' : 'none';
+    btnOil.textContent = 'Óleo (R$35)';
     btnWater.style.display = (s.hoodOpen || dShop < 9.5) ? 'inline-block' : 'none';
+    btnRepair.style.display = (dShop < 9.5 && (s.damage > 0 || s.hlBrokenL || s.hlBrokenR)) ? 'inline-block' : 'none';
     btnAir.style.display = (dUno < 5.0 || nearAirW || dShop < 9.5) ? 'inline-block' : 'none';
+    btnAir.textContent = 'Calibrar Pneu';
     fuelPanel.style.display = started && !doorSeq && nearPumpW ? 'flex' : 'none';
+    btnFuel10.textContent = '+10 L';
+    btnFuel20.textContent = '+20 L';
   }
 
   // Drive physics for ANY hijacked car, moto, or bicycle!
@@ -356,8 +577,8 @@
     var hs = hijackedState;
     var isBike = v.kind === 'bike';
     var isMoto = v.kind === 'moto';
-    var maxSp = isBike ? 11.5 : isMoto ? 34 : 26;
-    var accel = isBike ? 7.8 : isMoto ? 19.5 : 13.0;
+    var maxSp = isBike ? 9.0 : isMoto ? 22.5 : 18.5;
+    var accel = isBike ? 5.2 : isMoto ? 10.5 : 7.8;
     var thr = 0, brk = false, hb = false;
     var burnout = 0, skidAmt = 0;
 
@@ -368,36 +589,48 @@
     }
     if (input.brake) { brk = true; hb = true; }
 
-    var steerIn = (input.left ? 1 : 0) - (input.right ? 1 : 0);
-    var scaleS = 1 / (1 + Math.abs(hs.speed) * 0.045);
-    hs.steer += (steerIn * (isBike ? 0.85 : 0.60) * scaleS - hs.steer) * Math.min(1, dt * 9.5);
+    var steerIn = typeof input.steer === 'number'
+      ? Math.max(-1, Math.min(1, input.steer))
+      : ((input.left ? 1 : 0) - (input.right ? 1 : 0));
+    var scaleS = 1 / (1 + Math.abs(hs.speed) * 0.062);
+    hs.steer += (steerIn * (isBike ? 0.72 : 0.52) * scaleS - hs.steer) * Math.min(1, dt * 8.5);
 
-    if (!isBike && thr > 0 && hb && Math.abs(hs.speed) < 3.0) {
+    var hasFuel = isBike ? true : ((v.fuel || 0) > 0.05);
+    if (!isBike && thr > 0 && hb && hasFuel && Math.abs(hs.speed) < 2.8) {
       burnout = 1.0; skidAmt = 1.0;
       hs.speed *= Math.exp(-6 * dt);
-    } else if (thr > 0 && hs.speed < maxSp) {
-      if (!isBike && hs.speed >= 0 && hs.speed < 6.0) {
-        burnout = (1 - hs.speed / 6.0) * 0.72;
+    } else if (thr > 0 && hasFuel && hs.speed < maxSp) {
+      if (!isBike && hs.speed >= 0 && hs.speed < 4.5) {
+        burnout = (1 - hs.speed / 4.5) * 0.65;
         skidAmt = Math.max(skidAmt, burnout * 0.8);
       }
       hs.speed += accel * dt;
-    } else if (thr < 0 && hs.speed > -(isBike ? 3.5 : 9.0)) {
-      hs.speed -= (isBike ? 5.0 : 9.5) * dt;
+    } else if (thr < 0 && hasFuel && hs.speed > -(isBike ? 3.0 : 7.0)) {
+      hs.speed -= (isBike ? 4.2 : 6.4) * dt;
     } else if (brk) {
-      var d = (hb ? 22 : 18) * dt;
-      if (Math.abs(hs.speed) > 2.8) skidAmt = Math.min(1, Math.abs(hs.speed) / 14);
+      var d = (hb ? 18 : 14) * dt;
+      if (Math.abs(hs.speed) > 2.6) skidAmt = Math.min(1, Math.abs(hs.speed) / 11);
       if (Math.abs(hs.speed) <= d) hs.speed = 0;
       else hs.speed -= Math.sign(hs.speed) * d;
     } else {
-      hs.speed *= Math.exp(-(isBike ? 1.4 : 0.9) * dt);
+      hs.speed *= Math.exp(-(isBike ? 1.5 : 1.1) * dt);
     }
 
     if (Math.abs(hs.speed) > 0.2) {
       var dir = hs.speed >= 0 ? 1 : -1;
       var turnF = Math.min(1, Math.abs(hs.speed) / 3.2);
-      v.yaw += hs.steer * turnF * dir * (isBike ? 2.8 : isMoto ? 2.55 : 2.2) * (hb ? 1.32 : 1.0) * dt;
-      if (!isBike && Math.abs(hs.steer) > 0.25 && Math.abs(hs.speed) > 8.5) {
-        skidAmt = Math.max(skidAmt, Math.min(1, (Math.abs(hs.speed) - 6.0) / 12));
+      v.yaw += hs.steer * turnF * dir * (isBike ? 2.2 : isMoto ? 2.0 : 1.8) * (hb ? 1.28 : 1.0) * dt;
+      if (!isBike && Math.abs(hs.steer) > 0.28 && Math.abs(hs.speed) > 6.8) {
+        skidAmt = Math.max(skidAmt, Math.min(1, (Math.abs(hs.speed) - 5.5) / 9.5));
+      }
+      // Realistic vital wear so gas station services matter for moto/car/bike!
+      var distW = Math.abs(hs.speed) * dt;
+      if (isBike) {
+        v.psi = Math.max(18, (v.psi || 30) - distW * 0.004);
+      } else {
+        v.fuel = Math.max(0, (v.fuel || 0) - distW * (isMoto ? 0.006 : 0.008));
+        v.oil = Math.max(8, (v.oil || 60) - distW * 0.007);
+        v.psi = Math.max(16, (v.psi || 24) - distW * 0.004);
       }
     }
 
@@ -405,7 +638,7 @@
       sound.updateEngine(false, 0, 0);
       if (sound.updateScreech) sound.updateScreech(skidAmt * 0.35);
     } else {
-      sound.updateEngine(true, Math.min(1, Math.abs(hs.speed) / (isMoto ? 20 : 24) + burnout * 0.55), thr > 0 ? 1 : 0);
+      sound.updateEngine(hasFuel, Math.min(1, Math.abs(hs.speed) / (isMoto ? 20 : 24) + burnout * 0.55), thr > 0 ? 1 : 0);
       if (sound.updateScreech) sound.updateScreech(Math.max(burnout * 0.85, skidAmt * 0.85));
     }
 
@@ -453,16 +686,49 @@
       }
     }
 
+    // Real Gravity & Stunt Ramp Flight for hijacked car/moto/bike!
+    var baseG = world.groundY(v.x, v.z);
+    var rampH = world.getRampAt ? world.getRampAt(v.x, v.z) : null;
+    var surfH = rampH ? (baseG + rampH.y) : baseG;
+    if (hs.airborne) {
+      hs.vy = (hs.vy || 0) - 19.5 * dt;
+      hs.y = (hs.y || baseG) + hs.vy * dt;
+      if (hs.y <= surfH) {
+        if (Math.abs(hs.vy) > 4.2) {
+          fx.emitDustBurst(v.x, surfH + 0.15, v.z, 7);
+          if (sound.playCrash) sound.playCrash(Math.min(1.0, Math.abs(hs.vy) / 12));
+        }
+        hs.y = surfH; hs.vy = 0; hs.airborne = false;
+      }
+    } else if (rampH) {
+      var fwdD = (-Math.sin(v.yaw) * rampH.dirX + -Math.cos(v.yaw) * rampH.dirZ) * hs.speed;
+      if (rampH.edge && fwdD > 5.0) {
+        hs.vy = Math.max(4.8, fwdD * rampH.slope * 1.4);
+        hs.airborne = true;
+        hs.y = surfH + 0.12;
+      } else {
+        hs.y = surfH;
+      }
+    } else {
+      hs.y = baseG;
+    }
+
     v.wheelAng -= (hs.speed / 0.30 + burnout * 24) * dt;
     for (var wi = 0; wi < v.wheels.length; wi++) v.wheels[wi].rotation.x = v.wheelAng;
     var lean = (isBike || isMoto) ? -hs.steer * Math.min(Math.abs(hs.speed), 14) * 0.025 : 0;
     v.bikeBody.rotation.z = lean;
-    v.g.position.set(v.x, world.groundY(v.x, v.z), v.z);
+    v.g.position.set(v.x, hs.y, v.z);
     v.g.rotation.y = v.yaw;
 
-    // Position player mechanic cleanly seated on bike or moto!
+    // Position player mechanic cleanly seated on bike or moto with bent knees & hands on handlebars!
     if (isBike || isMoto) {
-      mech.setPose(v.x, world.groundY(v.x, v.z) + (isBike ? 0.38 : 0.34), v.z, v.yaw, 0.82);
+      v.phase += dt * Math.abs(hs.speed) * 2.1;
+      var gy = hs.y;
+      if (mech.setRidePose) {
+        mech.setRidePose(v.x, gy + (isBike ? 0.14 : 0.12), v.z, v.yaw, v.kind, hs.steer, v.phase, lean);
+      } else {
+        mech.setPose(v.x, gy + (isBike ? 0.38 : 0.34), v.z, v.yaw, 0.82);
+      }
     }
   }
 
@@ -482,8 +748,15 @@
   btnOil.addEventListener('click', doOil);
   btnWater.addEventListener('click', doWater);
   btnAir.addEventListener('click', doAir);
-  $('btn-fuel-10').addEventListener('click', function () { doFuel(10); });
-  $('btn-fuel-20').addEventListener('click', function () { doFuel(20); });
+  btnRepair.addEventListener('click', doRepair);
+  btnPoiA.addEventListener('click', function () { handlePoiAction(0); });
+  btnPoiB.addEventListener('click', function () { handlePoiAction(1); });
+  $('btn-fuel-10').addEventListener('click', function () {
+    doFuel(activeKind === 'moto' ? 5 : 10);
+  });
+  $('btn-fuel-20').addEventListener('click', function () {
+    doFuel(activeKind === 'moto' ? 10 : 20);
+  });
   $('btn-fuel-full').addEventListener('click', function () { doFuel(45); });
   btnLights.addEventListener('click', function () {
     sound.unlock();
@@ -517,9 +790,44 @@
   }
   bindHold('btn-gas', 'fwd');
   bindHold('btn-brake', 'back');
-  bindHold('btn-left', 'left');
-  bindHold('btn-right', 'right');
   bindHold('btn-hb', 'brake');
+
+  // Tactile Virtual Steering Joystick (drag anywhere inside circle — tilts wheel icon & steers smoothly)
+  var dJoyBase = $('drive-joy-base');
+  var dJoyKnob = $('drive-joy-knob');
+  var dJoyId = null;
+  dJoyBase.addEventListener('pointerdown', function (e) {
+    e.preventDefault(); e.stopPropagation(); sound.unlock();
+    dJoyId = e.pointerId;
+    dJoyBase.classList.add('active');
+    if (dJoyBase.setPointerCapture) { try { dJoyBase.setPointerCapture(e.pointerId); } catch (_e) {} }
+    updateDriveJoy(e);
+  });
+  dJoyBase.addEventListener('pointermove', function (e) { if (e.pointerId === dJoyId) updateDriveJoy(e); });
+  function endDriveJoy(e) {
+    if (e.pointerId === dJoyId) {
+      dJoyId = null; driveJoyX = 0;
+      dJoyBase.classList.remove('active');
+      dJoyKnob.style.transform = 'translate(0px, 0px) rotate(0deg)';
+    }
+  }
+  dJoyBase.addEventListener('pointerup', endDriveJoy);
+  dJoyBase.addEventListener('pointercancel', endDriveJoy);
+  dJoyBase.addEventListener('lostpointercapture', endDriveJoy);
+  function updateDriveJoy(e) {
+    var rect = dJoyBase.getBoundingClientRect();
+    var cx = rect.left + rect.width / 2, cy = rect.top + rect.height / 2;
+    var dx = e.clientX - cx, dy = e.clientY - cy;
+    var maxR = rect.width * 0.36;
+    var d = Math.hypot(dx, dy);
+    if (d > maxR) { dx = (dx / d) * maxR; dy = (dy / d) * maxR; }
+    var normX = dx / maxR;
+    var tiltDeg = Math.round(normX * 48);
+    dJoyKnob.style.transform = 'translate(' + dx + 'px,' + dy + 'px) rotate(' + tiltDeg + 'deg)';
+    // Deadzone + smooth progressive curve; negate X so LEFT = +1 (turn left), RIGHT = -1 (turn right)
+    var absX = Math.abs(normX);
+    driveJoyX = absX < 0.06 ? 0 : -Math.sign(normX) * Math.pow((absX - 0.06) / 0.94, 1.18);
+  }
 
   var joyBase = $('joy-base');
   var joyKnob = $('joy-knob');
@@ -605,16 +913,122 @@
     frameId = window.setTimeout(poll, 6);
   }
 
+  function drawMinimap(focus) {
+    if (!minimapCtx || !minimapCanvas) return;
+    var ctx = minimapCtx;
+    var W = minimapCanvas.width, H = minimapCanvas.height;
+    var cx = W / 2, cy = H / 2;
+    var scale = 0.85; // pixels per world meter (~150m visible span)
+
+    // Sidewalk / neighborhood base
+    ctx.fillStyle = '#2b241f';
+    ctx.fillRect(0, 0, W, H);
+
+    var px = focus.x, pz = focus.z;
+    function toMX(wx) { return cx + (wx - px) * scale; }
+    function toMY(wz) { return cy + (wz - pz) * scale; }
+
+    // Draw dark asphalt street grid matching world.js road corridors
+    ctx.fillStyle = '#4b4d52';
+    var xBase = Math.floor((px + 22) / 64) * 64 - 22;
+    for (var rx = xBase - 128; rx <= xBase + 128; rx += 64) {
+      var mx = toMX(rx);
+      ctx.fillRect(mx - 7 * scale, 0, 14 * scale, H);
+    }
+    var zBase = Math.floor((pz - 2) / 32) * 32 + 2;
+    for (var rz = zBase - 96; rz <= zBase + 96; rz += 32) {
+      var mz = toMY(rz);
+      ctx.fillRect(0, mz - 7 * scale, W, 14 * scale);
+    }
+
+    // Subtle yellow centerlines
+    ctx.strokeStyle = 'rgba(218, 165, 32, 0.55)';
+    ctx.lineWidth = 1;
+    for (var rx2 = xBase - 128; rx2 <= xBase + 128; rx2 += 64) {
+      var mx2 = toMX(rx2);
+      ctx.beginPath(); ctx.moveTo(mx2, 0); ctx.lineTo(mx2, H); ctx.stroke();
+    }
+    for (var rz2 = zBase - 96; rz2 <= zBase + 96; rz2 += 32) {
+      var mz2 = toMY(rz2);
+      ctx.beginPath(); ctx.moveTo(0, mz2); ctx.lineTo(W, mz2); ctx.stroke();
+    }
+
+    // Draw traffic vehicle dots
+    var vehs = traffic.getVehicles ? traffic.getVehicles() : [];
+    for (var vi = 0; vi < vehs.length; vi++) {
+      var v = vehs[vi];
+      if (v.playerDriven) continue;
+      var vx = toMX(v.x), vy = toMY(v.z);
+      if (vx < 2 || vx > W - 2 || vy < 2 || vy > H - 2) continue;
+      ctx.fillStyle = v.kind === 'moto' ? '#fb923c' : v.kind === 'bike' ? '#4ade80' : '#d1d5db';
+      ctx.fillRect(vx - 1.5, vy - 1.5, 3, 3);
+    }
+
+    // Draw color-coded POI badges (Oficina, Posto, Mercado, Banco, Roupas, Garagem)
+    var poiList = world.getPOIs ? world.getPOIs() : [];
+    var poiStyle = {
+      oficina: { bg: '#f2b705', ch: 'O', fg: '#191410' },
+      posto:   { bg: '#ef4444', ch: 'P', fg: '#ffffff' },
+      mercado: { bg: '#22c55e', ch: 'M', fg: '#0c1f12' },
+      banco:   { bg: '#38bdf8', ch: 'B', fg: '#0c1f2e' },
+      roupas:  { bg: '#ec4899', ch: 'R', fg: '#ffffff' },
+      garagem: { bg: '#f97316', ch: 'G', fg: '#ffffff' },
+    };
+    ctx.font = 'bold 8px sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    for (var pi = 0; pi < poiList.length; pi++) {
+      var p = poiList[pi];
+      var sx = Math.max(8, Math.min(W - 8, toMX(p.x)));
+      var sy = Math.max(8, Math.min(H - 16, toMY(p.z)));
+      var st = poiStyle[p.kind] || poiStyle.oficina;
+      ctx.fillStyle = st.bg;
+      ctx.beginPath(); ctx.arc(sx, sy, 5.8, 0, Math.PI * 2); ctx.fill();
+      ctx.fillStyle = st.fg;
+      ctx.fillText(st.ch, sx, sy + 0.4);
+    }
+
+    // Draw player's Fiat Uno-S burgundy blip when walking or driving another vehicle
+    if (activeKind !== 'uno') {
+      var ux = Math.max(6, Math.min(W - 6, toMX(uno.state.x)));
+      var uy = Math.max(6, Math.min(H - 14, toMY(uno.state.z)));
+      ctx.fillStyle = '#991b1b';
+      ctx.strokeStyle = '#fde68a';
+      ctx.lineWidth = 1.2;
+      ctx.fillRect(ux - 3.5, uy - 3.5, 7, 7);
+      ctx.strokeRect(ux - 3.5, uy - 3.5, 7, 7);
+    }
+
+    // Draw crisp directional player arrow in center
+    ctx.save();
+    ctx.translate(cx, cy);
+    ctx.rotate(-(focus.yaw || 0));
+    ctx.fillStyle = '#ffffff';
+    ctx.strokeStyle = '#111111';
+    ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    ctx.moveTo(0, -6.5);
+    ctx.lineTo(4.8, 5.5);
+    ctx.lineTo(0, 3.0);
+    ctx.lineTo(-4.8, 5.5);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+    ctx.restore();
+  }
+
   function tick(now) {
     var dt = Math.min(0.05, Math.max(0.001, (now - lastTime) * 0.001));
     lastTime = now;
     elapsed += dt;
 
+    var keySteer = ((keys.KeyA || keys.ArrowLeft) ? 1 : 0) - ((keys.KeyD || keys.ArrowRight) ? 1 : 0);
     var drvInput = {
       fwd: !!(keys.KeyW || keys.ArrowUp || touchDrive.fwd),
       back: !!(keys.KeyS || keys.ArrowDown || touchDrive.back),
-      left: !!(keys.KeyA || keys.ArrowLeft || touchDrive.left),
-      right: !!(keys.KeyD || keys.ArrowRight || touchDrive.right),
+      steer: Math.abs(driveJoyX) > 0.05 ? driveJoyX : keySteer,
+      left: !!(keys.KeyA || keys.ArrowLeft),
+      right: !!(keys.KeyD || keys.ArrowRight),
       brake: !!(keys.Space || touchDrive.brake),
     };
 
@@ -681,8 +1095,11 @@
     }
 
     var focus = getActiveEntity();
+    var focusSpeed = activeKind === 'uno' ? uno.state.speed : (hijacked ? hijackedState.speed : mech.state.speed);
+    var focusYaw = focus.yaw || 0;
     world.updateChunks(focus.x, focus.z, liteMode || isSoftwareGl);
-    traffic.update(dt, focus.x, focus.z, focus, mech.state, world, fx, sound);
+    if (world.updateBirds) world.updateBirds(dt, focus.x, focus.z);
+    traffic.update(dt, focus.x, focus.z, focusYaw, focusSpeed, focus, mech.state, world, fx, sound);
     fx.update(dt);
     world.updateShadowTarget(focus.x, focus.z);
 
@@ -721,7 +1138,10 @@
     hudTimer -= dt;
     if (hudTimer <= 0) {
       hudTimer = 0.12;
-      if (started) syncUI();
+      if (started) {
+        syncUI();
+        drawMinimap(focus);
+      }
       if (driving) {
         var curSp = activeKind === 'uno' ? uno.state.speed : hijackedState.speed;
         var kmh = Math.round(Math.abs(curSp) * 3.6);
@@ -735,7 +1155,9 @@
           : 'km/h · CARRO';
         speedoFuel.style.width = activeKind === 'uno'
           ? Math.round((uno.state.fuel / uno.state.maxFuel) * 100) + '%'
-          : '100%';
+          : (activeKind === 'bike'
+            ? Math.round(((hijacked.psi || 30) / (hijacked.maxPsi || 45)) * 100) + '%'
+            : Math.round(((hijacked.fuel || 0) / (hijacked.maxFuel || 14)) * 100) + '%');
       }
     }
 

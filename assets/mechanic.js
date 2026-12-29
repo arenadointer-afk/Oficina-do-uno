@@ -138,6 +138,11 @@
       root: root,
       state: st,
       setVisible: function (v) { st.visible = v; root.visible = v; },
+      setOutfit: function (overallHex, shirtHex, capHex) {
+        if (overallHex != null) overallMat.color.setHex(overallHex);
+        if (shirtHex != null) shirtMat.color.setHex(shirtHex);
+        if (capHex != null) capMat.color.setHex(capHex);
+      },
       update: function (dt, mx, mz, running, world, sound, uno, traffic) {
         if (!st.visible) return;
         var len = Math.hypot(mx, mz);
@@ -205,18 +210,80 @@
       setPose: function (x, y, z, yaw, crouch) {
         st.x = x; st.y = y; st.z = z; st.yaw = yaw;
         var c = crouch || 0;
+        ao.visible = true;
+        rig.rotation.z = 0;
         body.position.y = 0.90 - c * 0.24;
-        body.rotation.x = c * 0.28;
+        body.rotation.x = -c * 0.28;
+        body.rotation.y = 0;
+        ll.hip.position.y = 0.84; rl.hip.position.y = 0.84;
         ll.hip.rotation.x = c * 0.55;
         rl.hip.rotation.x = c * 0.35;
+        ll.hip.rotation.z = 0; rl.hip.rotation.z = 0;
         ll.knee.rotation.x = -c * 0.65;
         rl.knee.rotation.x = -c * 0.45;
+        la.sh.rotation.x = 0; ra.sh.rotation.x = 0;
+        la.sh.rotation.z = 0; ra.sh.rotation.z = 0;
+        root.position.set(x, y, z);
+        root.rotation.y = yaw;
+      },
+      // Realistic seated rider posture for motorcycles & bicycles (character faces -Z)
+      setRidePose: function (x, y, z, yaw, kind, steer, pedalPhase, lean) {
+        st.x = x; st.y = y; st.z = z; st.yaw = yaw;
+        var isBike = kind === 'bike';
+        var s = steer || 0;
+        var p = pedalPhase || 0;
+        ao.visible = false;
+        // Lean body with the motorcycle/bicycle into turns
+        rig.rotation.z = lean || 0;
+        // Lower torso directly onto the saddle & lean forward toward handlebars
+        body.position.y = isBike ? 0.68 : 0.62;
+        body.position.z = isBike ? 0.16 : 0.14;
+        body.rotation.x = isBike ? -0.34 : -0.24;
+        body.rotation.y = s * 0.20;
+        // Both arms reach forward (+rotation.x swings hanging arm toward -Z!) onto handlebars
+        la.sh.rotation.x = isBike ? 1.24 : 1.15;
+        ra.sh.rotation.x = isBike ? 1.24 : 1.15;
+        la.sh.rotation.z = isBike ? 0.10 : 0.20;
+        ra.sh.rotation.z = isBike ? -0.10 : -0.20;
+        la.el.rotation.x = isBike ? 0.28 : 0.34;
+        ra.el.rotation.x = isBike ? 0.28 : 0.34;
+        // Straddle seat with thighs bent forward (+rotation.x) & shins tucked onto pegs/pedals (-knee.x)
+        ll.hip.position.set(-0.135, isBike ? 0.64 : 0.58, isBike ? 0.16 : 0.14);
+        rl.hip.position.set(0.135, isBike ? 0.64 : 0.58, isBike ? 0.16 : 0.14);
+        if (isBike) {
+          var swing = Math.sin(p) * 0.42;
+          ll.hip.rotation.x = 1.05 + swing;
+          rl.hip.rotation.x = 1.05 - swing;
+          ll.hip.rotation.z = -0.16;
+          rl.hip.rotation.z = 0.16;
+          ll.knee.rotation.x = -1.25 - Math.cos(p) * 0.35;
+          rl.knee.rotation.x = -1.25 + Math.cos(p) * 0.35;
+        } else {
+          ll.hip.rotation.x = 1.18;
+          rl.hip.rotation.x = 1.18;
+          ll.hip.rotation.z = -0.24;
+          rl.hip.rotation.z = 0.24;
+          ll.knee.rotation.x = -1.48;
+          rl.knee.rotation.x = -1.48;
+        }
         root.position.set(x, y, z);
         root.rotation.y = yaw;
       },
       clearPose: function () {
-        body.rotation.x = 0;
-        body.position.y = 0.90;
+        ao.visible = true;
+        rig.rotation.z = 0;
+        body.rotation.set(0, 0, 0);
+        body.position.set(0, 0.90, 0);
+        ll.hip.position.set(-0.105, 0.84, 0);
+        rl.hip.position.set(0.105, 0.84, 0);
+        ll.hip.rotation.set(0, 0, 0);
+        rl.hip.rotation.set(0, 0, 0);
+        ll.knee.rotation.set(0, 0, 0);
+        rl.knee.rotation.set(0, 0, 0);
+        la.sh.rotation.set(0, 0, 0);
+        ra.sh.rotation.set(0, 0, 0);
+        la.el.rotation.set(0, 0, 0);
+        ra.el.rotation.set(0, 0, 0);
       },
     };
   }

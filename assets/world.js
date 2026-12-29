@@ -129,7 +129,7 @@
     scene.add(sun);
     scene.add(sun.target);
 
-    scene.fog = new THREE.FogExp2(0x7c462b, 0.0086);
+    scene.fog = new THREE.FogExp2(0x7c462b, 0.0094);
 
     // === 2. Shared Procedural Materials ===
     var asphaltChunkTex = tex.asphalt.map.clone();
@@ -176,6 +176,16 @@
       new THREE.MeshStandardMaterial({ map: tex.wallBeige, roughness: 0.90 }),
       new THREE.MeshStandardMaterial({ map: tex.wallWarm, roughness: 0.90 }),
       new THREE.MeshStandardMaterial({ map: tex.wallBlueGrey, roughness: 0.88 }),
+      new THREE.MeshStandardMaterial({ map: tex.wallYellow, roughness: 0.88 }),
+      new THREE.MeshStandardMaterial({ map: tex.wallGreen, roughness: 0.89 }),
+      new THREE.MeshStandardMaterial({ map: tex.wallBlue, roughness: 0.88 }),
+      new THREE.MeshStandardMaterial({ map: tex.wallCoral, roughness: 0.88 }),
+      new THREE.MeshStandardMaterial({ map: tex.wallCream, roughness: 0.90 }),
+    ];
+    var tallMats = [
+      new THREE.MeshStandardMaterial({ map: tex.tallSlate, roughness: 0.72, metalness: 0.16 }),
+      new THREE.MeshStandardMaterial({ map: tex.tallSand, roughness: 0.78, metalness: 0.08 }),
+      new THREE.MeshStandardMaterial({ map: tex.tallTerra, roughness: 0.78, metalness: 0.08 }),
     ];
     var winMat = new THREE.MeshStandardMaterial({
       color: 0x1b2836, emissive: 0xd99b42, emissiveIntensity: 0.45, roughness: 0.18, metalness: 0.3,
@@ -184,17 +194,22 @@
     var canopyMat = new THREE.MeshStandardMaterial({ color: 0x192a40, roughness: 0.52, metalness: 0.3 });
     var amberTrimMat = new THREE.MeshStandardMaterial({ color: 0xd98a12, roughness: 0.45 });
     var pumpRedMat = new THREE.MeshStandardMaterial({ color: 0x9e1d20, roughness: 0.42, metalness: 0.25 });
+    var waterTankMat = new THREE.MeshStandardMaterial({ color: 0x2563eb, roughness: 0.45, metalness: 0.1 });
+    var wireMat = new THREE.LineBasicMaterial({ color: 0x141312, transparent: true, opacity: 0.78 });
     var barkMat = new THREE.MeshStandardMaterial({ color: 0x4b3526, roughness: 0.94 });
     var leafMat = new THREE.MeshStandardMaterial({
       map: tex.leafSpray, alphaTest: 0.42, side: THREE.DoubleSide, roughness: 0.85,
     });
-    var awningColors = [0xa83232, 0x2a6041, 0x294b7a, 0xb87314];
+    var awningColors = [0xa83232, 0x2a6041, 0x294b7a, 0xb87314, 0x9d174d];
+    var homePois = [];
+    var chunkRamps = []; // static + active chunk launch ramps
 
     // Reusable Geometries for Chunk Streaming (prevents memory leaks & GC hitches!)
     var roadTileGeo = new THREE.PlaneGeometry(CHUNK_SIZE, CHUNK_SIZE);
     var dashHGeo = new THREE.PlaneGeometry(2.6, 0.22);
     var dashVGeo = new THREE.PlaneGeometry(0.22, 2.6);
-    var crossGeo = new THREE.PlaneGeometry(0.65, 2.2);
+    var crossGeoEW = new THREE.PlaneGeometry(2.8, 0.54); // Stripes parallel to E-W traffic (crossing N-S)
+    var crossGeoNS = new THREE.PlaneGeometry(0.54, 2.8); // Stripes parallel to N-S traffic (crossing E-W)
     var padGeo = new THREE.BoxGeometry(48, 0.14, 16);
     var poleGeo = new THREE.CylinderGeometry(0.08, 0.12, 5.8, 6);
     var armGeo = new THREE.BoxGeometry(0.10, 0.10, 1.4);
@@ -202,36 +217,193 @@
     var trunkGeo = new THREE.CylinderGeometry(0.18, 0.28, 3.0, 6);
     var leafCardGeo = new THREE.PlaneGeometry(3.2, 2.8);
 
-    // === 3. Reusable Builders (House, Corner Shop, Tree, Lamp, Plaza, Gas Station) ===
-    function buildHouseInto(parent, colArr, cx, cz, w, d, h, rotY, mIdx) {
+    // === 3. Reusable Builders (Multi-Shape Houses, Tall Towers, POIs, Power Lines, Ramps) ===
+    function buildHouseInto(parent, colArr, cx, cz, w, d, h, rotY, mIdx, shape) {
       var g = new THREE.Group();
       g.position.set(cx, 0.14, cz);
       g.rotation.y = rotY || 0;
-      var main = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), wallMats[mIdx % wallMats.length]);
-      main.position.y = h / 2;
-      main.castShadow = true; main.receiveShadow = true;
-      g.add(main);
+      var style = shape != null ? shape % 3 : mIdx % 3;
+      var mat = wallMats[mIdx % wallMats.length];
 
-      var roof = new THREE.Mesh(new THREE.ConeGeometry(Math.max(w, d) * 0.78, 2.2, 4), roofMat);
-      roof.position.y = h + 1.1;
-      roof.rotation.y = Math.PI / 4;
-      roof.scale.set((w / Math.max(w, d)) * 1.05, 1, (d / Math.max(w, d)) * 1.05);
-      roof.castShadow = true;
-      g.add(roof);
-
-      for (var wx = -w * 0.28; wx <= w * 0.28; wx += w * 0.56) {
-        var win = new THREE.Mesh(new THREE.BoxGeometry(1.25, 1.0, 0.08), winMat);
-        win.position.set(wx, h * 0.58, d / 2 + 0.02);
-        g.add(win);
+      if (style === 1) {
+        // 2-Story Brazilian Sobrado with balcony + rooftop blue caixa d'água
+        var h2 = h + 2.5;
+        var base = new THREE.Mesh(new THREE.BoxGeometry(w, h2, d), mat);
+        base.position.y = h2 / 2; base.castShadow = true; base.receiveShadow = true; g.add(base);
+        var laje = new THREE.Mesh(new THREE.BoxGeometry(w + 0.35, 0.24, d + 0.35), curbMat);
+        laje.position.y = h2 + 0.12; g.add(laje);
+        var balc = new THREE.Mesh(new THREE.BoxGeometry(w * 0.72, 0.16, 1.15), curbMat);
+        balc.position.set(0, h2 * 0.50, d / 2 + 0.55); g.add(balc);
+        var rail = new THREE.Mesh(new THREE.BoxGeometry(w * 0.72, 0.72, 0.08), steelMat);
+        rail.position.set(0, h2 * 0.50 + 0.44, d / 2 + 1.08); g.add(rail);
+        var tank = new THREE.Mesh(new THREE.CylinderGeometry(0.62, 0.54, 0.95, 10), waterTankMat);
+        tank.position.set(w * 0.24, h2 + 0.7, -d * 0.18); g.add(tank);
+        for (var wy = 0; wy < 2; wy++) {
+          for (var wx2 = -w * 0.28; wx2 <= w * 0.28; wx2 += w * 0.56) {
+            var win2 = new THREE.Mesh(new THREE.BoxGeometry(1.2, 0.95, 0.08), winMat);
+            win2.position.set(wx2, wy === 0 ? 1.8 : h2 * 0.72, d / 2 + 0.03); g.add(win2);
+          }
+        }
+      } else if (style === 2) {
+        // Modern flat-roof house with side awning & parapet wall
+        var bodyM = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), mat);
+        bodyM.position.y = h / 2; bodyM.castShadow = true; bodyM.receiveShadow = true; g.add(bodyM);
+        var parapet = new THREE.Mesh(new THREE.BoxGeometry(w + 0.25, 0.55, d + 0.25), curbMat);
+        parapet.position.y = h + 0.22; g.add(parapet);
+        var sideWing = new THREE.Mesh(new THREE.BoxGeometry(w * 0.48, h * 0.76, d * 0.65), wallMats[(mIdx + 3) % wallMats.length]);
+        sideWing.position.set(-w * 0.26, h * 0.38, d * 0.18); sideWing.castShadow = true; g.add(sideWing);
+        var porch = new THREE.Mesh(new THREE.BoxGeometry(w * 0.55, 0.12, 1.3), steelMat);
+        porch.position.set(w * 0.2, 2.35, d / 2 + 0.58); g.add(porch);
+        var mWin = new THREE.Mesh(new THREE.BoxGeometry(w * 0.42, 1.15, 0.08), winMat);
+        mWin.position.set(w * 0.18, h * 0.55, d / 2 + 0.03); g.add(mWin);
+      } else {
+        // Classic pitched tile-roof Brazilian house
+        var main = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), mat);
+        main.position.y = h / 2; main.castShadow = true; main.receiveShadow = true; g.add(main);
+        var roof = new THREE.Mesh(new THREE.ConeGeometry(Math.max(w, d) * 0.78, 2.2, 4), roofMat);
+        roof.position.y = h + 1.1; roof.rotation.y = Math.PI / 4;
+        roof.scale.set((w / Math.max(w, d)) * 1.05, 1, (d / Math.max(w, d)) * 1.05);
+        roof.castShadow = true; g.add(roof);
+        for (var wx = -w * 0.28; wx <= w * 0.28; wx += w * 0.56) {
+          var win = new THREE.Mesh(new THREE.BoxGeometry(1.25, 1.0, 0.08), winMat);
+          win.position.set(wx, h * 0.58, d / 2 + 0.02); g.add(win);
+        }
       }
       var door = new THREE.Mesh(new THREE.BoxGeometry(1.05, 2.0, 0.08), woodMat);
-      door.position.set(0, 1.0, d / 2 + 0.02);
-      g.add(door);
+      door.position.set(0, 1.0, d / 2 + 0.02); g.add(door);
       parent.add(g);
 
       var cw = Math.abs(Math.sin(rotY || 0)) > 0.5 ? d : w;
       var cd = Math.abs(Math.sin(rotY || 0)) > 0.5 ? w : d;
       addColTo(colArr, cx, cz, cw + 0.35, cd + 0.35);
+    }
+
+    function buildTallBuildingInto(parent, colArr, cx, cz, w, d, h, mIdx) {
+      var g = new THREE.Group();
+      g.position.set(cx, 0.14, cz);
+      var tMat = tallMats[mIdx % tallMats.length];
+      var main = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), tMat);
+      main.position.y = h / 2; main.castShadow = true; main.receiveShadow = true; g.add(main);
+      var crown = new THREE.Mesh(new THREE.BoxGeometry(w + 0.4, 0.55, d + 0.4), steelMat);
+      crown.position.y = h + 0.25; g.add(crown);
+      var mechBox = new THREE.Mesh(new THREE.BoxGeometry(w * 0.38, 2.2, d * 0.36), curbMat);
+      mechBox.position.set(-w * 0.15, h + 1.3, 0); g.add(mechBox);
+      var tank = new THREE.Mesh(new THREE.CylinderGeometry(0.85, 0.78, 1.35, 10), waterTankMat);
+      tank.position.set(w * 0.22, h + 1.0, d * 0.14); g.add(tank);
+      parent.add(g);
+      addColTo(colArr, cx, cz, w + 0.4, d + 0.4);
+    }
+
+    function buildPoiBuildingInto(parent, colArr, poiArr, kind, cx, cz, w, d, h, rotY) {
+      var g = new THREE.Group();
+      g.position.set(cx, 0.14, cz);
+      g.rotation.y = rotY || 0;
+
+      if (kind === 'garagem') {
+        // Open drive-in garage! Back + left + right walls only — front is WIDE OPEN so cars drive straight in!
+        var gWallMat = wallMats[2];
+        var flr = new THREE.Mesh(new THREE.BoxGeometry(w, 0.08, d), shopFloorMat);
+        flr.position.y = 0.04; flr.receiveShadow = true; g.add(flr);
+        addMeshBox(g, w, h, 0.38, gWallMat, 0, h / 2, -d / 2 + 0.19);
+        addMeshBox(g, 0.38, h, d, gWallMat, -w / 2 + 0.19, h / 2, 0);
+        addMeshBox(g, 0.38, h, d, gWallMat, w / 2 - 0.19, h / 2, 0);
+        addMeshBox(g, w + 0.3, 0.34, d + 0.4, steelMat, 0, h + 0.15, 0);
+        var gHeader = new THREE.Mesh(new THREE.BoxGeometry(w - 0.2, 0.38, 0.28), amberTrimMat);
+        gHeader.position.set(0, h - 0.35, d / 2 - 0.12); g.add(gHeader);
+        var gSign = new THREE.Mesh(new THREE.PlaneGeometry(5.6, 1.35), new THREE.MeshStandardMaterial({ map: tex.garagemSign, emissive: 0x3b1f05, emissiveIntensity: 0.45 }));
+        gSign.position.set(0, h + 0.92, d / 2 + 0.05); g.add(gSign);
+        var gLight = new THREE.PointLight(0xffcb78, 12, 16, 1.5);
+        gLight.position.set(0, h - 0.7, 0); g.add(gLight);
+        parent.add(g);
+        // Compute world-space colliders for back, left, right walls only (leaving entrance wide open!)
+        var cR = Math.cos(rotY || 0), sR = Math.sin(rotY || 0);
+        function addWallRot(lx, lz, bw, bd) {
+          var wx = cx + lx * cR + lz * sR;
+          var wz = cz - lx * sR + lz * cR;
+          var rw = Math.abs(sR) > 0.5 ? bd : bw;
+          var rd = Math.abs(sR) > 0.5 ? bw : bd;
+          addColTo(colArr, wx, wz, rw, rd);
+        }
+        addWallRot(0, -d / 2 + 0.19, w, 0.55);
+        addWallRot(-w / 2 + 0.19, 0, 0.55, d);
+        addWallRot(w / 2 - 0.19, 0, 0.55, d);
+        poiArr.push({ kind: 'garagem', label: 'Garagem', x: cx, z: cz, r: 5.2 });
+        return;
+      }
+
+      var signTex = kind === 'mercado' ? tex.mercadoSign : kind === 'banco' ? tex.bancoSign : tex.roupasSign;
+      var bodyColor = kind === 'mercado' ? wallMats[7] : kind === 'banco' ? wallMats[2] : wallMats[6];
+      var trimColor = kind === 'mercado' ? 0x16a34a : kind === 'banco' ? 0x0ea5e9 : 0xdb2777;
+
+      var bMesh = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), bodyColor);
+      bMesh.position.y = h / 2; bMesh.castShadow = true; bMesh.receiveShadow = true; g.add(bMesh);
+      var fascia = new THREE.Mesh(new THREE.BoxGeometry(w + 0.25, 0.65, d + 0.25), new THREE.MeshStandardMaterial({ color: trimColor, roughness: 0.48 }));
+      fascia.position.y = h + 0.28; g.add(fascia);
+      var glass = new THREE.Mesh(new THREE.BoxGeometry(w * 0.68, 2.25, 0.08), winMat);
+      glass.position.set(0, 1.35, d / 2 + 0.04); g.add(glass);
+      if (kind === 'banco') {
+        for (var colX = -w * 0.36; colX <= w * 0.36; colX += w * 0.72) {
+          addMeshBox(g, 0.48, h, 0.48, wallMats[7], colX, h / 2, d / 2 + 0.34);
+        }
+      } else {
+        var awnP = new THREE.Mesh(new THREE.BoxGeometry(w * 0.88, 0.12, 1.55), new THREE.MeshStandardMaterial({ color: trimColor, roughness: 0.65 }));
+        awnP.position.set(0, 2.75, d / 2 + 0.72); awnP.rotation.x = 0.22; g.add(awnP);
+      }
+      var signM = new THREE.Mesh(new THREE.PlaneGeometry(Math.min(w - 0.6, 6.2), 1.45), new THREE.MeshStandardMaterial({ map: signTex, emissive: 0x222222, emissiveIntensity: 0.45 }));
+      signM.position.set(0, h + 1.25, d / 2 + 0.12); g.add(signM);
+      parent.add(g);
+
+      var cw = Math.abs(Math.sin(rotY || 0)) > 0.5 ? d : w;
+      var cd = Math.abs(Math.sin(rotY || 0)) > 0.5 ? w : d;
+      addColTo(colArr, cx, cz, cw + 0.35, cd + 0.35);
+      var doorX = cx + Math.sin(rotY || 0) * (d / 2 + 2.2);
+      var doorZ = cz + Math.cos(rotY || 0) * (d / 2 + 2.2);
+      poiArr.push({
+        kind: kind,
+        label: kind === 'mercado' ? 'Mercado' : kind === 'banco' ? 'Banco' : 'Loja de Roupas',
+        x: doorX, z: doorZ, r: 4.5,
+      });
+    }
+
+    function addPowerLine(parent, x1, z1, x2, z2, yTop) {
+      var pts = [];
+      var segs = 9;
+      for (var i = 0; i <= segs; i++) {
+        var t = i / segs;
+        var sag = Math.sin(t * Math.PI) * 0.68;
+        pts.push(new THREE.Vector3(x1 + (x2 - x1) * t, yTop - sag, z1 + (z2 - z1) * t));
+      }
+      parent.add(new THREE.Line(new THREE.BufferGeometry().setFromPoints(pts), wireMat));
+      // Second lower telecom/power wire
+      var pts2 = pts.map(function (p) { return new THREE.Vector3(p.x, p.y - 0.34, p.z); });
+      parent.add(new THREE.Line(new THREE.BufferGeometry().setFromPoints(pts2), wireMat));
+    }
+
+    function buildRampInto(parent, rampArr, x, z, dirX, dirZ, width, length, height) {
+      // Inclined wedge ramp along cardinal direction (dirX, dirZ) where low edge is back & high edge is front!
+      var g = new THREE.Group();
+      var yaw = Math.atan2(-dirX, -dirZ); // local -Z points UP the ramp!
+      g.position.set(x, 0, z);
+      g.rotation.y = yaw;
+      var slope = Math.hypot(length, height);
+      var angle = Math.atan2(height, length);
+      var deckMat = new THREE.MeshStandardMaterial({ color: 0x3b3e45, roughness: 0.78 });
+      var deck = new THREE.Mesh(new THREE.BoxGeometry(width, 0.16, slope), deckMat);
+      deck.position.set(0, height / 2 - 0.04, 0);
+      deck.rotation.x = angle;
+      deck.receiveShadow = true; deck.castShadow = true;
+      g.add(deck);
+      for (var s = -1; s <= 1; s += 2) {
+        var rail = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.24, slope), new THREE.MeshStandardMaterial({ map: tex.hazard, roughness: 0.6 }));
+        rail.position.set(s * (width / 2 - 0.09), height / 2 + 0.08, 0);
+        rail.rotation.x = angle;
+        g.add(rail);
+      }
+      var backWall = new THREE.Mesh(new THREE.BoxGeometry(width, height, 0.22), curbMat);
+      backWall.position.set(0, height / 2, -length / 2);
+      g.add(backWall);
+      parent.add(g);
+      rampArr.push({ x: x, z: z, dirX: dirX, dirZ: dirZ, width: width, length: length, height: height, slope: height / length });
     }
 
     function buildCornerShopInto(parent, colArr, cx, cz, w, d, h, rotY, colorIdx) {
@@ -403,22 +575,51 @@
     postoLight.position.set(26, 4.15, -11.2);
     homeGroup.add(postoLight);
 
-    // Home chunk South block houses + front yard walls (strictly inside Pad B: x=-14..34, z=10..26!)
-    buildHouseInto(homeGroup, staticColliders, -6, 18.8, 9.6, 8.2, 3.8, Math.PI, 0);
-    buildHouseInto(homeGroup, staticColliders, 9, 19.2, 9.2, 7.8, 4.2, Math.PI, 1);
-    buildHouseInto(homeGroup, staticColliders, 23.5, 18.8, 10.0, 8.2, 3.6, Math.PI, 2);
-    addMeshBox(homeGroup, 40, 1.3, 0.35, muroMat, 9, 0.78, 12.6); addStaticCol(9, 12.6, 40, 0.55);
+    // Home chunk South block POIs: Drive-in Garagem, Mercado, Banco Sol & Loja de Roupas!
+    buildPoiBuildingInto(homeGroup, staticColliders, homePois, 'garagem', -6.5, 18.2, 8.8, 10.6, 3.8, Math.PI);
+    buildPoiBuildingInto(homeGroup, staticColliders, homePois, 'mercado', 6.2, 18.8, 10.2, 8.4, 4.1, Math.PI);
+    buildPoiBuildingInto(homeGroup, staticColliders, homePois, 'banco', 18.2, 18.8, 9.6, 8.2, 5.2, Math.PI);
+    buildPoiBuildingInto(homeGroup, staticColliders, homePois, 'roupas', 29.2, 18.8, 8.4, 8.0, 4.0, Math.PI);
+
+    // Home chunk POIs for minimap
+    homePois.push({ kind: 'oficina', label: 'Oficina', x: zones.shop.x, z: zones.shop.z, r: 9.0 });
+    homePois.push({ kind: 'posto', label: 'Posto Sol', x: zones.pump.x, z: zones.pump.z, r: 6.0 });
+
+    // Fun Stunt Launch Ramps right on main avenues (drive fast up them to FLY!)
+    var staticRamps = [];
+    buildRampInto(homeGroup, staticRamps, 14.0, 5.2, 1, 0, 3.6, 6.6, 1.9);
+    buildRampInto(homeGroup, staticRamps, -22.0, -14.0, 0, -1, 3.6, 6.6, 1.9);
 
     // Strictly OFF-ROAD trees inside Pad A & Pad B corners for chunk (0,0) — ZERO trees in streets!
     buildTreeInto(homeGroup, staticColliders, -11.2, -19.0, 1.12);
     buildTreeInto(homeGroup, staticColliders, 12.2, -19.0, 1.08);
-    buildTreeInto(homeGroup, staticColliders, -11.5, 22.8, 1.18);
-    buildTreeInto(homeGroup, staticColliders, 31.2, 22.8, 1.15);
-    buildTreeInto(homeGroup, staticColliders, 1.5, 23.2, 1.05);
-    buildTreeInto(homeGroup, staticColliders, 16.5, 23.0, 1.08);
+    buildTreeInto(homeGroup, staticColliders, -12.6, 22.8, 1.14);
+    buildTreeInto(homeGroup, staticColliders, 32.8, 12.2, 0.96);
+
+    // === 4B. Flocks of Flying Birds Gliding Overhead in the Sunset Sky ===
+    var birdMat = new THREE.MeshBasicMaterial({ color: 0x1d130e, side: THREE.DoubleSide });
+    var wingGeo = new THREE.PlaneGeometry(0.46, 0.16);
+    var birds = [];
+    for (var bi = 0; bi < 16; bi++) {
+      var bg = new THREE.Group();
+      var wl = new THREE.Mesh(wingGeo, birdMat); wl.position.x = -0.22; wl.rotation.x = Math.PI / 2;
+      var wr = new THREE.Mesh(wingGeo, birdMat); wr.position.x = 0.22; wr.rotation.x = Math.PI / 2;
+      var wlp = new THREE.Group(); wlp.add(wl); bg.add(wlp);
+      var wrp = new THREE.Group(); wrp.add(wr); bg.add(wrp);
+      scene.add(bg);
+      birds.push({
+        g: bg, wl: wlp, wr: wrp,
+        ox: (Math.random() - 0.5) * 90,
+        oz: (Math.random() - 0.5) * 90,
+        y: 15 + Math.random() * 14,
+        speed: 4.5 + Math.random() * 3.8,
+        dir: Math.random() * Math.PI * 2,
+        phase: Math.random() * 6.28,
+      });
+    }
 
     // === 5. Dynamic Streaming Chunk Generator ===
-    var chunks = {}; // key "cx,cz" -> { group, cols, cx, cz, pumpPos, airPos }
+    var chunks = {}; // key "cx,cz" -> { group, cols, cx, cz, pumpPos, airPos, pois, ramps }
     var lastCx = 99999, lastCz = 99999;
 
     function createChunk(cx, cz) {
@@ -426,6 +627,8 @@
       var oz = cz * CHUNK_SIZE + 2;
       var g = new THREE.Group();
       var cols = [];
+      var pois = [];
+      var ramps = [];
       var pumpPos = null, airPos = null;
 
       // Full dark asphalt base tile spanning this 64m x 64m chunk
@@ -452,10 +655,20 @@
         var dv = new THREE.Mesh(dashVGeo, yellowLineMat);
         dv.rotation.x = -Math.PI / 2; dv.position.set(vx, 0.014, dz); g.add(dv);
       }
-      // Crosswalk on main E-W avenue
-      for (var cs = -4.2; cs <= 4.2; cs += 1.4) {
-        var cw = new THREE.Mesh(crossGeo, whiteLineMat);
-        cw.rotation.x = -Math.PI / 2; cw.position.set(ox + 4 + cs, 0.015, hzA); g.add(cw);
+      // Proper crosswalks at intersections (stripes parallel to traffic, spanning full road width!)
+      for (var cs = -5.2; cs <= 5.2; cs += 1.3) {
+        // Crossing E-W avenues (east & west sides of intersection)
+        var cwE = new THREE.Mesh(crossGeoEW, whiteLineMat);
+        cwE.rotation.x = -Math.PI / 2; cwE.position.set(vx + 8.6, 0.015, hzA + cs); g.add(cwE);
+        var cwW = new THREE.Mesh(crossGeoEW, whiteLineMat);
+        cwW.rotation.x = -Math.PI / 2; cwW.position.set(vx - 8.6, 0.015, hzA + cs); g.add(cwW);
+        var cwBE = new THREE.Mesh(crossGeoEW, whiteLineMat);
+        cwBE.rotation.x = -Math.PI / 2; cwBE.position.set(vx + 8.6, 0.015, hzB + cs); g.add(cwBE);
+        // Crossing N-S road (north & south sides of intersection)
+        var cwN = new THREE.Mesh(crossGeoNS, whiteLineMat);
+        cwN.rotation.x = -Math.PI / 2; cwN.position.set(vx + cs, 0.015, hzA - 8.6); g.add(cwN);
+        var cwS = new THREE.Mesh(crossGeoNS, whiteLineMat);
+        cwS.rotation.x = -Math.PI / 2; cwS.position.set(vx + cs, 0.015, hzA + 8.6); g.add(cwS);
       }
 
       // Two strictly road-free sidewalk pads (48m wide x 16m deep each)
@@ -468,28 +681,48 @@
       var swB = new THREE.Mesh(padGeo, concreteMat);
       swB.position.set(padAx, 0.07, padBz); swB.receiveShadow = true; g.add(swB);
 
-      // Streetlamps strictly on sidewalk curbs (never on asphalt!)
+      // Streetlamps strictly on sidewalk curbs + sagging overhead power lines between poles!
       buildLampInto(g, cols, padAx - 18, padAz + 7.2, 0);
       buildLampInto(g, cols, padAx + 6,  padAz + 7.2, 0);
       buildLampInto(g, cols, padAx + 22, padAz + 7.2, 0);
+      addPowerLine(g, padAx - 18, padAz + 7.2, padAx + 6, padAz + 7.2, 5.75);
+      addPowerLine(g, padAx + 6, padAz + 7.2, padAx + 22, padAz + 7.2, 5.75);
+      addPowerLine(g, padAx + 22, padAz + 7.2, padAx + 46, padAz + 7.2, 5.75);
+
       buildLampInto(g, cols, padAx - 18, padBz - 7.2, Math.PI);
       buildLampInto(g, cols, padAx + 6,  padBz - 7.2, Math.PI);
       buildLampInto(g, cols, padAx + 22, padBz - 7.2, Math.PI);
+      addPowerLine(g, padAx - 18, padBz - 7.2, padAx + 6, padBz - 7.2, 5.75);
+      addPowerLine(g, padAx + 6, padBz - 7.2, padAx + 22, padBz - 7.2, 5.75);
+      addPowerLine(g, padAx + 22, padBz - 7.2, padAx + 46, padBz - 7.2, 5.75);
 
       // Populate non-home chunks procedurally & deterministically!
       if (cx !== 0 || cz !== 0) {
         var r = hash2(cx, cz);
         var r2 = hash2(cx + 17, cz - 23);
+        var ci = Math.floor((r + r2) * 40);
+
+        // Occasional extra stunt ramp on outer avenues!
+        if (r > 0.68 && (Math.abs(cx) + Math.abs(cz)) >= 1) {
+          buildRampInto(g, ramps, ox + 2, hzA + 3.2, r2 > 0.5 ? 1 : -1, 0, 3.6, 6.6, 2.0);
+        }
 
         // North Pad A
-        if (r < 0.22 && (Math.abs(cx) + Math.abs(cz)) >= 2) {
+        if (r < 0.16 && (Math.abs(cx) + Math.abs(cz)) >= 2) {
           // Occasional extra Posto de Combustível on outer avenues!
           buildGasStationInto(g, cols, padAx + 4, padAz + 2.0);
           pumpPos = { x: padAx + 4, z: padAz + 4.0, r: 5.5 };
           airPos = { x: padAx + 10.9, z: padAz - 0.8, r: 4.0 };
+          pois.push({ kind: 'posto', label: 'Posto Sol', x: pumpPos.x, z: pumpPos.z, r: 6.0 });
           buildTreeInto(g, cols, padAx - 19, padAz - 3.5, 1.15);
           buildTreeInto(g, cols, padAx + 20, padAz - 3.5, 1.2);
-        } else if (r < 0.45) {
+        } else if (r < 0.38) {
+          // Skyline district: tall scattered apartment & office towers!
+          buildTallBuildingInto(g, cols, padAx - 14, padAz - 0.5, 11.5, 10.5, 16 + r2 * 12, ci);
+          buildTallBuildingInto(g, cols, padAx + 2,  padAz - 0.5, 11.0, 10.0, 13 + r * 14, ci + 1);
+          buildHouseInto(g, cols, padAx + 17, padAz - 0.8, 9.2, 8.0, 3.8, 0, ci + 2, 1);
+          buildTreeInto(g, cols, padAx - 21.5, padAz + 3.2, 1.05);
+        } else if (r < 0.56) {
           // Green neighborhood plaza/park with trees strictly inside the grass bed
           var park = new THREE.Mesh(new THREE.BoxGeometry(40, 0.04, 10.5), plazaGrassMat);
           park.position.set(padAx, 0.15, padAz); park.receiveShadow = true; g.add(park);
@@ -497,38 +730,41 @@
           buildTreeInto(g, cols, padAx - 5,  padAz + 1.5, 1.05);
           buildTreeInto(g, cols, padAx + 6,  padAz - 1.8, 1.28);
           buildTreeInto(g, cols, padAx + 15, padAz + 1.2, 1.10);
-          // Park benches
           addMeshBox(g, 2.2, 0.48, 0.55, woodMat, padAx, 0.38, padAz + 2.8);
           addColTo(cols, padAx, padAz + 2.8, 2.2, 0.65);
           addMeshBox(g, 2.2, 0.48, 0.55, woodMat, padAx - 10, 0.38, padAz + 2.8);
           addColTo(cols, padAx - 10, padAz + 2.8, 2.2, 0.65);
-        } else if (r < 0.72) {
-          // Corner commercial strip (Padaria / Merceria / Borracharia)
-          buildCornerShopInto(g, cols, padAx - 13, padAz - 1.0, 10.5, 8.2, 4.2, 0, Math.floor(r * 10));
-          buildCornerShopInto(g, cols, padAx + 1,  padAz - 1.0, 10.0, 7.8, 3.9, 0, Math.floor(r2 * 10) + 1);
-          buildHouseInto(g, cols, padAx + 15, padAz - 1.0, 9.5, 8.0, 3.8 + r * 1.4, 0, Math.floor(r2 * 3));
+        } else if (r < 0.78) {
+          // Commercial strip with Mercado, Banco, or Loja de Roupas + Garagem
+          var pKind = r2 < 0.33 ? 'mercado' : r2 < 0.66 ? 'banco' : 'roupas';
+          buildPoiBuildingInto(g, cols, pois, pKind, padAx - 12, padAz - 1.0, 10.5, 8.2, 4.3, 0);
+          buildPoiBuildingInto(g, cols, pois, 'garagem', padAx + 2, padAz - 0.5, 8.6, 10.2, 3.8, 0);
+          buildHouseInto(g, cols, padAx + 15.5, padAz - 1.0, 9.4, 8.0, 3.9, 0, ci + 3, ci);
           buildTreeInto(g, cols, padAx - 21, padAz - 4.0, 1.1);
-          buildTreeInto(g, cols, padAx + 21.5, padAz + 3.0, 1.05);
         } else {
-          // Residential block with houses & yard trees
-          buildHouseInto(g, cols, padAx - 15, padAz - 1.0, 9.6, 8.0, 3.7 + r * 1.2, 0, Math.floor(r * 5));
-          buildHouseInto(g, cols, padAx,      padAz - 1.0, 10.0, 8.4, 4.0 + r2 * 1.3, 0, Math.floor(r2 * 5) + 1);
-          buildHouseInto(g, cols, padAx + 15, padAz - 1.0, 9.4, 7.8, 3.6 + r * 1.5, 0, Math.floor((r + r2) * 5));
+          // Colorful varied residential block (classic + sobrado + modern laje!)
+          buildHouseInto(g, cols, padAx - 15, padAz - 1.0, 9.6, 8.0, 3.7 + r * 1.1, 0, ci, 0);
+          buildHouseInto(g, cols, padAx,      padAz - 1.0, 9.8, 8.2, 4.0 + r2 * 1.1, 0, ci + 2, 1);
+          buildHouseInto(g, cols, padAx + 15, padAz - 1.0, 9.4, 7.8, 3.6 + r * 1.2, 0, ci + 5, 2);
           buildTreeInto(g, cols, padAx - 21.5, padAz - 4.2, 1.18);
           buildTreeInto(g, cols, padAx - 7.5,  padAz + 3.5, 0.96);
           buildTreeInto(g, cols, padAx + 7.5,  padAz + 3.5, 1.02);
         }
 
         // South Pad B
-        if (r2 < 0.30) {
-          buildCornerShopInto(g, cols, padAx - 12, padBz + 1.0, 11.0, 8.0, 4.0, Math.PI, Math.floor(r2 * 11));
-          buildHouseInto(g, cols, padAx + 4, padBz + 1.0, 9.8, 8.2, 3.9, Math.PI, 1);
+        if (r2 < 0.25) {
+          buildTallBuildingInto(g, cols, padAx - 12, padBz + 0.5, 11.2, 10.2, 14 + r * 14, ci + 2);
+          buildCornerShopInto(g, cols, padAx + 5, padBz + 1.0, 10.4, 8.0, 4.0, Math.PI, ci + 1);
+          buildTreeInto(g, cols, padAx + 18, padBz + 2.5, 1.22);
+        } else if (r2 < 0.48) {
+          buildCornerShopInto(g, cols, padAx - 12, padBz + 1.0, 11.0, 8.0, 4.0, Math.PI, ci);
+          buildHouseInto(g, cols, padAx + 4, padBz + 1.0, 9.8, 8.2, 3.9, Math.PI, ci + 4, 2);
           buildTreeInto(g, cols, padAx + 18, padBz + 2.5, 1.22);
           buildTreeInto(g, cols, padAx + 13, padBz - 2.0, 1.0);
         } else {
-          buildHouseInto(g, cols, padAx - 15, padBz + 1.0, 9.6, 8.2, 3.8 + r2 * 1.2, Math.PI, Math.floor(r2 * 3));
-          buildHouseInto(g, cols, padAx,      padBz + 1.0, 9.8, 7.9, 4.1, Math.PI, Math.floor(r * 3) + 1);
-          buildHouseInto(g, cols, padAx + 15, padBz + 1.0, 9.5, 8.3, 3.6 + r * 1.0, Math.PI, Math.floor((r + r2) * 3) + 2);
+          buildHouseInto(g, cols, padAx - 15, padBz + 1.0, 9.6, 8.2, 3.8 + r2 * 1.1, Math.PI, ci + 1, 2);
+          buildHouseInto(g, cols, padAx,      padBz + 1.0, 9.8, 7.9, 4.1, Math.PI, ci + 4, 0);
+          buildHouseInto(g, cols, padAx + 15, padBz + 1.0, 9.5, 8.3, 3.6 + r * 1.0, Math.PI, ci + 6, 1);
           addMeshBox(g, 38, 1.25, 0.35, muroMat, padAx, 0.76, padBz - 5.2);
           addColTo(cols, padAx, padBz - 5.2, 38, 0.55);
           buildTreeInto(g, cols, padAx - 21.5, padBz + 3.8, 1.15);
@@ -537,7 +773,7 @@
       }
 
       scene.add(g);
-      return { group: g, cols: cols, cx: cx, cz: cz, pumpPos: pumpPos, airPos: airPos };
+      return { group: g, cols: cols, cx: cx, cz: cz, pumpPos: pumpPos, airPos: airPos, pois: pois, ramps: ramps };
     }
 
     function updateChunks(x, z, lite) {
@@ -654,16 +890,108 @@
       return false;
     }
 
+    function nearAnyStation(x, z) {
+      if (Math.hypot(x - zones.pump.x, z - zones.pump.z) < 9.5 || Math.hypot(x - zones.air.x, z - zones.air.z) < 6.0) return true;
+      for (var i = 0; i < extraPumps.length; i++) {
+        if (Math.hypot(x - extraPumps[i].x, z - extraPumps[i].z) < 9.5) return true;
+      }
+      for (var j = 0; j < extraAirs.length; j++) {
+        if (Math.hypot(x - extraAirs[j].x, z - extraAirs[j].z) < 6.0) return true;
+      }
+      return false;
+    }
+
+    function getGasStations() {
+      var list = [{ id: 'home', x: zones.pump.x, z: zones.pump.z + 1.9, airX: zones.air.x, airZ: zones.air.z }];
+      for (var i = 0; i < extraPumps.length; i++) {
+        var ep = extraPumps[i];
+        var ea = extraAirs[i] || { x: ep.x + 6.9, z: ep.z - 4.8 };
+        list.push({ id: ep.x + ',' + ep.z, x: ep.x, z: ep.z + 1.9, airX: ea.x, airZ: ea.z });
+      }
+      return list;
+    }
+
+    function getPOIs() {
+      var list = homePois.slice();
+      var keys = Object.keys(chunks);
+      for (var k = 0; k < keys.length; k++) {
+        var ch = chunks[keys[k]];
+        if (ch.pois) {
+          for (var i = 0; i < ch.pois.length; i++) list.push(ch.pois[i]);
+        }
+      }
+      return list;
+    }
+
+    function findNearPOI(x, z, maxR) {
+      var list = getPOIs();
+      var best = null, bestD = maxR || 5.2;
+      for (var i = 0; i < list.length; i++) {
+        var p = list[i];
+        if (p.kind === 'oficina' || p.kind === 'posto') continue;
+        var d = Math.hypot(x - p.x, z - p.z);
+        if (d < Math.min(bestD, p.r || 5.0)) { bestD = d; best = p; }
+      }
+      return best;
+    }
+
+    function getRampAt(x, z) {
+      var lists = [staticRamps];
+      var keys = Object.keys(chunks);
+      for (var k = 0; k < keys.length; k++) {
+        if (chunks[keys[k]].ramps && chunks[keys[k]].ramps.length) lists.push(chunks[keys[k]].ramps);
+      }
+      for (var li = 0; li < lists.length; li++) {
+        var arr = lists[li];
+        for (var i = 0; i < arr.length; i++) {
+          var r = arr[i];
+          var dx = x - r.x, dz = z - r.z;
+          // Project onto ramp direction (along = -length/2..+length/2) and lateral (-width/2..+width/2)
+          var along = dx * r.dirX + dz * r.dirZ;
+          var lat = Math.abs(-dx * r.dirZ + dz * r.dirX);
+          if (lat <= r.width / 2 + 0.35 && along >= -r.length / 2 && along <= r.length / 2 + 0.25) {
+            var u = Math.max(0, Math.min(1, (along + r.length / 2) / r.length));
+            return { y: u * r.height, slope: r.slope, dirX: r.dirX, dirZ: r.dirZ, edge: u > 0.88 };
+          }
+        }
+      }
+      return null;
+    }
+
+    function updateBirds(dt, fx, fz) {
+      for (var i = 0; i < birds.length; i++) {
+        var b = birds[i];
+        b.phase += dt * 7.2;
+        b.ox += -Math.sin(b.dir) * b.speed * dt;
+        b.oz += -Math.cos(b.dir) * b.speed * dt;
+        // Slowly wrap flock around player so birds always grace the sunset sky!
+        var dx = b.ox - fx, dz = b.oz - fz;
+        if (dx > 75) b.ox -= 150; else if (dx < -75) b.ox += 150;
+        if (dz > 75) b.oz -= 150; else if (dz < -75) b.oz += 150;
+        var flap = Math.sin(b.phase) * 0.58;
+        b.wl.rotation.z = flap;
+        b.wr.rotation.z = -flap;
+        b.g.position.set(b.ox, b.y + Math.sin(b.phase * 0.25) * 0.65, b.oz);
+        b.g.rotation.y = b.dir;
+      }
+    }
+
     return {
       CHUNK_SIZE: CHUNK_SIZE,
       zones: zones,
       sun: sun,
       isOnRoad: isOnRoad,
       updateChunks: updateChunks,
+      updateBirds: updateBirds,
       collide: collide,
       groundY: groundY,
+      getRampAt: getRampAt,
       nearAnyPump: nearAnyPump,
       nearAnyAir: nearAnyAir,
+      nearAnyStation: nearAnyStation,
+      getGasStations: getGasStations,
+      getPOIs: getPOIs,
+      findNearPOI: findNearPOI,
       getChunkCount: function () { return Object.keys(chunks).length; },
       updateShadowTarget: function (x, z) {
         sun.target.position.set(x, 0, z);

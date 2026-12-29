@@ -12,7 +12,13 @@ const assetsDir = path.join(__dirname, 'assets');
 const threeDir = path.join(__dirname, 'node_modules', 'three');
 
 app.use('/vendor/three', express.static(threeDir, { maxAge: '1d' }));
-app.use(express.static(assetsDir));
+app.use(express.static(assetsDir, {
+  setHeaders(res, filePath) {
+    if (/\.(html|js|json|css)$/i.test(filePath)) {
+      res.setHeader('Cache-Control', 'no-store, must-revalidate');
+    }
+  },
+}));
 
 app.get('/', (_req, res) => {
   res.sendFile(path.join(assetsDir, 'index.html'));

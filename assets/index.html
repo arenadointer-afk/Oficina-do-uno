@@ -115,26 +115,62 @@
       background: rgba(242, 183, 5, 0.85); pointer-events: none;
     }
 
-    /* GTA San Andreas Driving Controls */
+    /* Tactile Virtual Steering Joystick (Free Fire / GTA mobile style) */
     #drive-controls { display: none; position: fixed; inset: 0; pointer-events: none; z-index: 14; }
-    #drive-controls button { pointer-events: auto; }
-    .steer-pad { position: fixed; left: 18px; bottom: 24px; display: flex; gap: 12px; }
-    .steer-btn {
-      width: 72px; height: 72px; border-radius: 50%;
-      background: rgba(16, 12, 10, 0.72); color: #fff4df;
-      border: 2px solid rgba(255, 224, 170, 0.36); font-size: 26px; font-weight: 800;
-      box-shadow: 0 4px 16px rgba(0, 0, 0, 0.38);
-    }
-    .steer-btn.pressed { background: #f2b705; color: #191410; border-color: #fff2c2; transform: scale(0.94); }
+    #drive-controls button, #drive-joy-base { pointer-events: auto; }
 
-    .pedals { position: fixed; right: 18px; bottom: 20px; display: flex; align-items: flex-end; gap: 10px; }
-    .p-col { display: flex; flex-direction: column; align-items: center; gap: 10px; }
-    .p-hb {
-      width: 56px; height: 56px; border-radius: 50%;
-      background: rgba(24, 20, 18, 0.84); color: #f5c342;
-      border: 2px solid rgba(245, 195, 66, 0.55); font-size: 10px; font-weight: 900; line-height: 1.05;
-      box-shadow: 0 4px 14px rgba(0, 0, 0, 0.38);
+    #drive-joy-base {
+      position: fixed; left: 18px; bottom: 18px; width: 132px; height: 132px;
+      border-radius: 50%;
+      background:
+        radial-gradient(circle, rgba(255, 224, 170, 0.06) 0%, rgba(16, 12, 10, 0.62) 72%),
+        radial-gradient(circle, transparent 58%, rgba(255, 224, 170, 0.14) 59%, transparent 62%);
+      border: 2px solid rgba(255, 224, 170, 0.50);
+      box-shadow: 0 8px 24px rgba(0, 0, 0, 0.48), inset 0 0 18px rgba(0, 0, 0, 0.35);
+      display: flex; align-items: center; justify-content: center;
+      touch-action: none;
     }
+    #drive-joy-base.active {
+      border-color: rgba(245, 185, 34, 0.92);
+      box-shadow: 0 8px 26px rgba(0, 0, 0, 0.52), 0 0 16px rgba(242, 183, 5, 0.32);
+    }
+    #drive-joy-base::before {
+      content: '‹       ›';
+      position: absolute; font-size: 18px; font-weight: 900;
+      color: rgba(255, 232, 190, 0.45); letter-spacing: 30px;
+      pointer-events: none;
+    }
+    #drive-joy-knob {
+      width: 56px; height: 56px; border-radius: 50%;
+      background: radial-gradient(circle at 35% 28%, #ffe388, #d99b04);
+      border: 2.5px solid rgba(255, 250, 232, 0.92);
+      box-shadow: 0 5px 14px rgba(0, 0, 0, 0.55);
+      display: flex; align-items: center; justify-content: center;
+      pointer-events: none;
+      transition: transform 0.12s ease-out;
+    }
+    #drive-joy-base.active #drive-joy-knob {
+      transition: none;
+    }
+    #drive-joy-knob svg { width: 28px; height: 28px; stroke: #23180c; fill: none; stroke-width: 2.6; }
+
+    .right-cluster {
+      position: fixed; right: 16px; bottom: 18px;
+      display: flex; flex-direction: column; align-items: flex-end; gap: 8px;
+    }
+    .aux-row {
+      display: flex; gap: 6px; align-items: center;
+    }
+    .aux-btn {
+      background: rgba(18, 13, 11, 0.86); color: #f6f2eb;
+      border: 1px solid rgba(255, 255, 255, 0.24); border-radius: 9px;
+      padding: 8px 10px; font-size: 10px; font-weight: 800; cursor: pointer;
+    }
+    .aux-btn.active { background: #f2b705; color: #191410; border-color: #f2b705; }
+    .aux-btn.hb { color: #f5c342; border-color: rgba(245, 195, 66, 0.58); }
+    .aux-btn.pressed { filter: brightness(1.22); transform: scale(0.95); }
+
+    .pedals { display: flex; align-items: flex-end; gap: 10px; }
     .p-brake {
       width: 68px; height: 86px; border-radius: 14px;
       background: rgba(190, 36, 36, 0.88); color: #fff;
@@ -142,29 +178,19 @@
       box-shadow: 0 4px 14px rgba(0, 0, 0, 0.38);
     }
     .p-gas {
-      width: 78px; height: 122px; border-radius: 16px;
+      width: 78px; height: 114px; border-radius: 16px;
       background: rgba(44, 168, 86, 0.90); color: #0c1f12;
       border: 2px solid rgba(200, 255, 218, 0.48); font-size: 12px; font-weight: 900;
       box-shadow: 0 6px 18px rgba(0, 0, 0, 0.42);
     }
-    .p-brake.pressed, .p-gas.pressed, .p-hb.pressed { filter: brightness(1.22); transform: scale(0.95); }
+    .p-brake.pressed, .p-gas.pressed { filter: brightness(1.22); transform: scale(0.95); }
 
-    .aux-pad {
-      position: fixed; right: 18px; top: 56px; display: flex; flex-direction: column; gap: 6px; align-items: flex-end;
-    }
-    .aux-btn {
-      background: rgba(18, 13, 11, 0.84); color: #f6f2eb;
-      border: 1px solid rgba(255, 255, 255, 0.22); border-radius: 8px;
-      padding: 7px 11px; font-size: 11px; font-weight: 700; cursor: pointer;
-    }
-    .aux-btn.active { background: #f2b705; color: #191410; border-color: #f2b705; }
-
-    /* Speedometer (Bottom-left above steering pad on driving) */
+    /* Speedometer (Bottom-left neatly above virtual steering joystick) */
     #speedo {
-      position: fixed; left: 16px; bottom: 102px; width: 146px; z-index: 15;
-      background: rgba(18, 13, 11, 0.86);
+      position: fixed; left: 18px; bottom: 160px; width: 136px; z-index: 15;
+      background: rgba(18, 13, 11, 0.84);
       border: 1px solid rgba(242, 183, 5, 0.40);
-      border-radius: 10px; padding: 8px 12px; display: none; pointer-events: none;
+      border-radius: 10px; padding: 7px 11px; display: none; pointer-events: none;
     }
     .sp-top { display: flex; justify-content: space-between; align-items: baseline; }
     #speedo-val { font-size: 32px; font-weight: 800; line-height: 1; color: #fff; }
@@ -172,6 +198,29 @@
     .sp-sub { font-size: 9px; font-weight: 700; color: #cbbba6; text-transform: uppercase; margin-top: 2px; }
     .sp-fuel-bar { width: 100%; height: 5px; background: rgba(255, 255, 255, 0.14); border-radius: 3px; overflow: hidden; margin-top: 5px; }
     #speedo-fuel { height: 100%; width: 65%; background: #f59e0b; }
+
+    /* GTA-style City Minimap (bottom-center-left on landscape/desktop, clean center on narrow phones) */
+    #minimap-wrap {
+      position: fixed; left: 164px; bottom: 18px; width: 122px; height: 122px; z-index: 13;
+      border-radius: 12px; overflow: hidden;
+      background: rgba(18, 14, 12, 0.90);
+      border: 2px solid rgba(242, 183, 5, 0.65);
+      box-shadow: 0 6px 18px rgba(0, 0, 0, 0.48);
+      display: none; pointer-events: none;
+    }
+    #minimap { width: 100%; height: 100%; display: block; }
+    #minimap-legend {
+      position: absolute; bottom: 2px; left: 4px; right: 4px;
+      font-size: 7px; font-weight: 800; color: rgba(255, 240, 210, 0.85);
+      text-align: center; letter-spacing: 0.02em; text-shadow: 0 1px 2px #000;
+    }
+    @media (max-width: 620px) {
+      #minimap-wrap {
+        left: 50%; transform: translateX(-50%); bottom: 162px;
+        width: 96px; height: 96px;
+      }
+      #minimap-legend { font-size: 6px; }
+    }
 
     /* Start Screen over Live Sunset Preview */
     #start-overlay {
@@ -204,10 +253,11 @@
   <div id="hud-vitals">
     <div id="hud-money">R$ 220</div>
     <div class="vitals-row">
-      <div class="vital-chip">GAS<span id="v-fuel">62%</span></div>
-      <div class="vital-chip">ÓLEO<span id="v-oil">68%</span></div>
-      <div class="vital-chip">ÁGUA<span id="v-water">62%</span></div>
-      <div class="vital-chip">PNEU<span id="v-psi">24 PSI</span></div>
+      <div id="chip-fuel" class="vital-chip">GAS<span id="v-fuel">62%</span></div>
+      <div id="chip-oil" class="vital-chip">ÓLEO<span id="v-oil">68%</span></div>
+      <div id="chip-water" class="vital-chip">ÁGUA<span id="v-water">62%</span></div>
+      <div id="chip-psi" class="vital-chip">PNEU<span id="v-psi">24 PSI</span></div>
+      <div id="chip-dmg" class="vital-chip">LAT<span id="v-dmg">100%</span></div>
     </div>
   </div>
 
@@ -224,6 +274,13 @@
     <button id="btn-oil" class="ctx-btn" type="button">Óleo (R$35)</button>
     <button id="btn-water" class="ctx-btn" type="button">Água Radiador</button>
     <button id="btn-air" class="ctx-btn" type="button">Calibrar Pneu</button>
+    <button id="btn-repair" class="ctx-btn alt" type="button">Funilaria/Farol</button>
+  </div>
+
+  <!-- Contextual City POI Panel (Mercado, Banco, Loja de Roupas, Garagem) -->
+  <div id="poi-panel" class="ctx-panel">
+    <button id="btn-poi-a" class="ctx-btn" type="button">Ação 1</button>
+    <button id="btn-poi-b" class="ctx-btn alt" type="button">Ação 2</button>
   </div>
 
   <!-- Contextual Gas Station Fuel Panel -->
@@ -252,23 +309,36 @@
     <div class="sp-fuel-bar"><div id="speedo-fuel"></div></div>
   </div>
 
-  <!-- GTA San Andreas Driving Controls -->
+  <!-- GTA-style City Radar Minimap -->
+  <div id="minimap-wrap">
+    <canvas id="minimap" width="128" height="128"></canvas>
+    <div id="minimap-legend">O:Ofi P:Pos M:Mer B:Ban R:Rou G:Gar</div>
+  </div>
+
+  <!-- Virtual Steering Joystick + Compact GTA Right Cluster -->
   <div id="drive-controls">
-    <div class="steer-pad">
-      <button id="btn-left" class="steer-btn" type="button" aria-label="Esquerda">◄</button>
-      <button id="btn-right" class="steer-btn" type="button" aria-label="Direita">►</button>
-    </div>
-    <div class="aux-pad">
-      <button id="btn-exit-car" class="aux-btn" type="button">Sair (E)</button>
-      <button id="btn-lights" class="aux-btn active" type="button">Faróis: ON</button>
-      <button id="btn-horn" class="aux-btn" type="button">Buzina</button>
-    </div>
-    <div class="pedals">
-      <div class="p-col">
-        <button id="btn-hb" class="p-hb" type="button">FREIO<br>MÃO</button>
-        <button id="btn-brake" class="p-brake" type="button">FREIO<br>/ RÉ</button>
+    <div id="drive-joy-base" aria-label="Volante virtual">
+      <div id="drive-joy-knob">
+        <svg viewBox="0 0 24 24" aria-hidden="true">
+          <circle cx="12" cy="12" r="9" />
+          <circle cx="12" cy="12" r="2.2" />
+          <line x1="3.4" y1="10.2" x2="9.8" y2="11.4" />
+          <line x1="20.6" y1="10.2" x2="14.2" y2="11.4" />
+          <line x1="12" y1="14.2" x2="12" y2="21" />
+        </svg>
       </div>
-      <button id="btn-gas" class="p-gas" type="button">ACEL.</button>
+    </div>
+    <div class="right-cluster">
+      <div class="aux-row">
+        <button id="btn-hb" class="aux-btn hb" type="button">MÃO</button>
+        <button id="btn-lights" class="aux-btn active" type="button">FAROL</button>
+        <button id="btn-horn" class="aux-btn" type="button">BUZ.</button>
+        <button id="btn-exit-car" class="aux-btn" type="button">SAIR</button>
+      </div>
+      <div class="pedals">
+        <button id="btn-brake" class="p-brake" type="button">FREIO<br>/ RÉ</button>
+        <button id="btn-gas" class="p-gas" type="button">ACEL.</button>
+      </div>
     </div>
   </div>
 
@@ -299,6 +369,7 @@
     window.THREE = THREE;
     window.GLTFLoader = GLTFLoader;
 
+    const BUILD_TAG = 'v=4';
     const scripts = [
       'textures.js',
       'audio.js',
@@ -313,7 +384,7 @@
     function loadScript(src) {
       return new Promise((resolve, reject) => {
         const s = document.createElement('script');
-        s.src = src;
+        s.src = src + '?' + BUILD_TAG;
         s.async = false;
         s.onload = () => resolve();
         s.onerror = () => reject(new Error('Falha ao carregar ' + src));
@@ -339,7 +410,9 @@
 
     // Register Service Worker + in-app Android/iOS install prompt
     if ('serviceWorker' in navigator) {
-      navigator.serviceWorker.register('/sw.js').catch((e) => {
+      navigator.serviceWorker.register('/sw.js?v=4').then((reg) => {
+        if (reg && reg.update) reg.update();
+      }).catch((e) => {
         console.warn('[PWA] Falha ao registrar service worker:', e);
       });
     }

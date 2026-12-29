@@ -1,5 +1,5 @@
-// Service Worker — Oficina do Uno Offline Cache
-const CACHE_NAME = 'oficina-uno-v1';
+// Service Worker — Oficina do Uno Offline Cache (Network-First for fresh updates)
+const CACHE_NAME = 'oficina-uno-v4';
 const PRECACHE = [
   '/',
   '/index.html',
@@ -41,19 +41,31 @@ self.addEventListener('fetch', (event) => {
   const req = event.request;
   if (req.method !== 'GET') return;
   const url = new URL(req.url);
-  // Skip cross-origin large .glb binary from precache blocking
   if (url.origin !== self.location.origin) return;
 
-  event.respondWith(
-    caches.match(req).then((cached) => {
-      const network = fetch(req).then((res) => {
+  // Keep Three.js vendor files fast (cache-first), and app HTML/JS network-first!
+  if (url.pathname.startsWith('/vendor/')) {
+    event.respondWith(
+      caches.match(req).then((cached) => cached || fetch(req).then((res) => {
         if (res && res.status === 200) {
           const copy = res.clone();
           caches.open(CACHE_NAME).then((c) => c.put(req, copy));
         }
         return res;
-      }).catch(() => cached);
-      return cached || network;
-    })
+      }))
+    );
+    return;
+  }
+
+  event.respondWith(
+    fetch(req, { cache: 'no-store' })
+      .then((res) => {
+        if (res && res.status === 200) {
+          const copy = res.clone();
+          caches.open(CACHE_NAME).then((c) => c.put(req, copy));
+        }
+        return res;
+      })
+      .catch(() => caches.match(req, { ignoreSearch: true }))
   );
 });
