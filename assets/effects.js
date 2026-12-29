@@ -39,6 +39,37 @@
       m.visible = true;
     }
 
+    // === 1B. Dark Oil Leak Puddle Pool (48 flat glossy quads flush on road) ===
+    var MAX_OILS = 48;
+    var oilGeo = new THREE.CircleGeometry(0.28, 10);
+    var oilMatBase = new THREE.MeshBasicMaterial({
+      color: 0x0b0a09,
+      transparent: true,
+      opacity: 0.78,
+      depthWrite: false,
+      polygonOffset: true,
+      polygonOffsetFactor: -2,
+      polygonOffsetUnits: -3,
+    });
+    var oils = [];
+    var oilIdx = 0;
+    for (var oi = 0; oi < MAX_OILS; oi++) {
+      var om = new THREE.Mesh(oilGeo, oilMatBase);
+      om.rotation.x = -Math.PI / 2;
+      om.visible = false;
+      root.add(om);
+      oils.push(om);
+    }
+
+    function addOilDrop(x, y, z, scale) {
+      var om = oils[oilIdx];
+      oilIdx = (oilIdx + 1) % MAX_OILS;
+      var sc = scale || (0.65 + Math.random() * 0.75);
+      om.position.set(x, (y || 0) + 0.026, z);
+      om.scale.set(sc * (0.85 + Math.random() * 0.35), sc * (0.85 + Math.random() * 0.35), 1);
+      om.visible = true;
+    }
+
     // === 2. Tire Smoke / Launch Dust Sprite Pool ===
     var MAX_SMOKE = 48;
     var smokePool = [];
@@ -200,6 +231,7 @@
 
     return {
       addSkid: addSkid,
+      addOilDrop: addOilDrop,
       spawnSmoke: spawnSmoke,
       spawnSparks: spawnSparks,
       emitCrash: emitCrash,

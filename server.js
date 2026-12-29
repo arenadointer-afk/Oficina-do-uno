@@ -14,7 +14,10 @@ const threeDir = path.join(__dirname, 'node_modules', 'three');
 app.use('/vendor/three', express.static(threeDir, { maxAge: '1d' }));
 app.use(express.static(assetsDir, {
   setHeaders(res, filePath) {
-    if (/\.(html|js|json|css)$/i.test(filePath)) {
+    if (/\.glb$/i.test(filePath)) {
+      res.setHeader('Content-Type', 'model/gltf-binary');
+      res.setHeader('Cache-Control', 'public, max-age=86400');
+    } else if (/\.(html|js|json|css)$/i.test(filePath)) {
       res.setHeader('Cache-Control', 'no-store, must-revalidate');
     }
   },

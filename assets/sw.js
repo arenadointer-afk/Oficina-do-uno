@@ -1,5 +1,5 @@
 // Service Worker — Oficina do Uno Offline Cache (Network-First for fresh updates)
-const CACHE_NAME = 'oficina-uno-v4';
+const CACHE_NAME = 'oficina-uno-v12';
 const PRECACHE = [
   '/',
   '/index.html',
@@ -43,8 +43,8 @@ self.addEventListener('fetch', (event) => {
   const url = new URL(req.url);
   if (url.origin !== self.location.origin) return;
 
-  // Keep Three.js vendor files fast (cache-first), and app HTML/JS network-first!
-  if (url.pathname.startsWith('/vendor/')) {
+  // Keep Three.js vendor files and local 3D .glb model fast (cache-first), and app HTML/JS network-first!
+  if (url.pathname.startsWith('/vendor/') || url.pathname.startsWith('/models/')) {
     event.respondWith(
       caches.match(req).then((cached) => cached || fetch(req).then((res) => {
         if (res && res.status === 200) {

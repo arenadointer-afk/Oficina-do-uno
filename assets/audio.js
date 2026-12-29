@@ -73,6 +73,52 @@
       this.scrBp = scrBp;
       this.scrGain = scrGain;
 
+      // Ambient rain bed (soft filtered noise)
+      var rainSrc = this.ctx.createBufferSource();
+      rainSrc.buffer = this.noiseBuf;
+      rainSrc.loop = true;
+      var rainLp = this.ctx.createBiquadFilter();
+      rainLp.type = 'lowpass';
+      rainLp.frequency.value = 1450;
+      var rainHp = this.ctx.createBiquadFilter();
+      rainHp.type = 'highpass';
+      rainHp.frequency.value = 380;
+      var rainGain = this.ctx.createGain();
+      rainGain.gain.value = 0;
+      rainSrc.connect(rainHp).connect(rainLp).connect(rainGain).connect(this.master);
+      rainSrc.start();
+      this.rainGain = rainGain;
+
+      // Ambient wind bed (soft sweeping filtered noise for gusts & storms)
+      var windSrc = this.ctx.createBufferSource();
+      windSrc.buffer = this.noiseBuf;
+      windSrc.loop = true;
+      var windBp = this.ctx.createBiquadFilter();
+      windBp.type = 'bandpass';
+      windBp.frequency.value = 340;
+      windBp.Q.value = 2.6;
+      var windGain = this.ctx.createGain();
+      windGain.gain.value = 0;
+      windSrc.connect(windBp).connect(windGain).connect(this.master);
+      windSrc.start();
+      this.windBp = windBp;
+      this.windGain = windGain;
+
+      // Police siren voice (alternating two-tone gated smoothly by intensity)
+      var sirOsc = this.ctx.createOscillator();
+      sirOsc.type = 'triangle';
+      sirOsc.frequency.value = 680;
+      var sirBp = this.ctx.createBiquadFilter();
+      sirBp.type = 'bandpass';
+      sirBp.frequency.value = 920;
+      sirBp.Q.value = 2.0;
+      var sirGain = this.ctx.createGain();
+      sirGain.gain.value = 0;
+      sirOsc.connect(sirBp).connect(sirGain).connect(this.master);
+      sirOsc.start();
+      this.sirOsc = sirOsc;
+      this.sirGain = sirGain;
+
       this.ready = true;
     } catch (_e) {}
   };
@@ -105,6 +151,77 @@
     var k = Math.max(0, Math.min(1, intensity || 0));
     this.scrBp.frequency.setTargetAtTime(1650 + k * 520, now, 0.04);
     this.scrGain.gain.setTargetAtTime(k * 0.14, now, 0.04);
+  };
+
+  Sound.prototype.updateRain = function (intensity) {
+    if (!this.ready || !this.ctx || !this.rainGain) return;
+    var now = this.ctx.currentTime;
+    var k = Math.max(0, Math.min(1, intensity || 0));
+    this.rainGain.gain.setTargetAtTime(k * 0.11, now, 0.25);
+  };
+
+  Sound.prototype.updateWind = function (intensity) {
+    if (!this.ready || !this.ctx || !this.windGain) return;
+    var now = this.ctx.currentTime;
+    var k = Math.max(0, Math.min(1, intensity || 0));
+    this.windBp.frequency.setTargetAtTime(260 + k * 420 + Math.sin(now * 0.9) * 90, now, 0.25);
+    this.windGain.gain.setTargetAtTime(k * 0.085, now, 0.3);
+  };
+
+  Sound.prototype.updateSiren = function (intensity) {
+    if (!this.ready || !this.ctx || !this.sirGain) return;
+    var now = this.ctx.currentTime;
+    var k = Math.max(0, Math.min(1, intensity || 0));
+    if (k < 0.02) {
+      this.sirGain.gain.setTargetAtTime(0, now, 0.12);
+      return;
+    }
+    var wail = Math.sin(now * 6.5) > 0 ? 940 : 680;
+    this.sirOsc.frequency.setTargetAtTime(wail, now, 0.035);
+    this.sirGain.gain.setTargetAtTime(k * 0.11, now, 0.06);
+  };
+
+  Sound.prototype.playPunch = function () {
+    if (!this.ready || !this.ctx) return;
+    var now = this.ctx.currentTime;
+    var o = this.ctx.createOscillator();
+    var g = this.ctx.createGain();
+    o.type = 'triangle';
+    o.frequency.setValueAtTime(195, now);
+    o.frequency.exponentialRampToValueAtTime(52, now + 0.11);
+    g.gain.setValueAtTime(0.32, now);
+    g.gain.exponentialRampToValueAtTime(0.001, now + 0.12);
+    o.connect(g).connect(this.master);
+    o.start(now); o.stop(now + 0.13);
+    if (this.noiseBuf) {
+      var s = this.ctx.createBufferSource(); s.buffer = this.noiseBuf;
+      var bp = this.ctx.createBiquadFilter(); bp.type = 'bandpass'; bp.frequency.value = 1100; bp.Q.value = 1.6;
+      var ng = this.ctx.createGain();
+      ng.gain.setValueAtTime(0.20, now);
+      ng.gain.exponentialRampToValueAtTime(0.001, now + 0.075);
+      s.connect(bp).connect(ng).connect(this.master);
+      s.start(now, 0.1, 0.085);
+    }
+  };
+
+  Sound.prototype.playThunder = function (strength) {
+    if (!this.ready || !this.noiseBuf || !this.ctx) return;
+    var now = this.ctx.currentTime;
+    var p = Math.max(0.4, Math.min(1.2, strength || 0.85));
+    var s = this.ctx.createBufferSource();
+    s.buffer = this.noiseBuf;
+    s.loop = true;
+    var lp = this.ctx.createBiquadFilter();
+    lp.type = 'lowpass';
+    lp.frequency.setValueAtTime(520 * p, now);
+    lp.frequency.exponentialRampToValueAtTime(95, now + 2.4);
+    var g = this.ctx.createGain();
+    g.gain.setValueAtTime(0.001, now);
+    g.gain.linearRampToValueAtTime(0.32 * p, now + 0.09);
+    g.gain.exponentialRampToValueAtTime(0.14 * p, now + 0.6);
+    g.gain.exponentialRampToValueAtTime(0.001, now + 2.7);
+    s.connect(lp).connect(g).connect(this.master);
+    s.start(now, Math.random() * 0.6, 2.8);
   };
 
   Sound.prototype.playDoor = function (open) {

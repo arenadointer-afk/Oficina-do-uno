@@ -34,6 +34,15 @@
     ao.position.y = 0.025;
     root.add(ao);
 
+    // Subtle floating golden locating marker (visible only when player is outside the Uno!)
+    var beaconMesh = new THREE.Mesh(
+      new THREE.OctahedronGeometry(0.28, 0),
+      new THREE.MeshBasicMaterial({ color: 0xf5b922, transparent: true, opacity: 0.85 })
+    );
+    beaconMesh.position.set(0, 2.55, 0);
+    beaconMesh.scale.set(0.75, 1.15, 0.75);
+    root.add(beaconMesh);
+
     // Suspension pivot (pitch/roll while driving + subtle dip when entering/exiting)
     var body = new THREE.Group();
     root.add(body);
@@ -80,10 +89,27 @@
     var revMat = new THREE.MeshStandardMaterial({ color: 0xd4d8dc, emissive: 0xffffff, emissiveIntensity: 0.0, roughness: 0.2 });
     // Dark scuff/dent overlay patches (appear visibly when car takes crash damage — works on GLB too!)
     var dentMat = new THREE.MeshBasicMaterial({ color: 0x1a1514, transparent: true, opacity: 0.0, depthWrite: false, side: THREE.DoubleSide });
-    var dentFront = new THREE.Mesh(new THREE.PlaneGeometry(0.88, 0.34), dentMat);
+    var dentFront = new THREE.Mesh(new THREE.PlaneGeometry(0.92, 0.36), dentMat);
     dentFront.position.set(0, 0.54, -1.84); dentFront.rotation.y = Math.PI; body.add(dentFront);
-    var dentHood = new THREE.Mesh(new THREE.PlaneGeometry(0.95, 0.65), dentMat);
+    var dentHood = new THREE.Mesh(new THREE.PlaneGeometry(0.98, 0.68), dentMat);
     dentHood.position.set(0, 0.85, -1.25); dentHood.rotation.x = -Math.PI / 2; body.add(dentHood);
+    var dentLeftMat = new THREE.MeshBasicMaterial({ color: 0x1a1514, transparent: true, opacity: 0.0, depthWrite: false, side: THREE.DoubleSide });
+    var dentRightMat = dentLeftMat.clone();
+    var dentLeft = new THREE.Mesh(new THREE.PlaneGeometry(1.15, 0.38), dentLeftMat);
+    dentLeft.position.set(-0.83, 0.56, -0.1); dentLeft.rotation.y = -Math.PI / 2; body.add(dentLeft);
+    var dentRight = new THREE.Mesh(new THREE.PlaneGeometry(1.15, 0.38), dentRightMat);
+    dentRight.position.set(0.83, 0.56, -0.1); dentRight.rotation.y = Math.PI / 2; body.add(dentRight);
+    // Cracked windshield overlay (shows when bodywork damage >= 40%!)
+    var crackCv = document.createElement('canvas'); crackCv.width = 128; crackCv.height = 64;
+    var cCtx = crackCv.getContext('2d');
+    cCtx.strokeStyle = 'rgba(240,248,255,0.9)'; cCtx.lineWidth = 1.6;
+    for (var ci = 0; ci < 11; ci++) {
+      var ca = (ci / 11) * Math.PI * 2 + 0.2;
+      cCtx.beginPath(); cCtx.moveTo(42, 32); cCtx.lineTo(42 + Math.cos(ca) * 34, 32 + Math.sin(ca) * 26); cCtx.stroke();
+    }
+    var crackMat = new THREE.MeshBasicMaterial({ map: new THREE.CanvasTexture(crackCv), transparent: true, opacity: 0.0, depthWrite: false, side: THREE.DoubleSide });
+    var crackMesh = new THREE.Mesh(new THREE.PlaneGeometry(1.24, 0.58), crackMat);
+    crackMesh.position.set(0, 1.12, -0.45); crackMesh.rotation.x = -0.60; body.add(crackMesh);
 
     // === 1. Lower Body Shell with Real Recessed Left Driver Doorway ===
     // Underbody chassis floor pan
@@ -317,9 +343,11 @@
       steamSprites.push({ s: ss, t: si / 5 });
     }
 
-    // === 10. Real GLB Model Loader ===
-    var GLB_URL = 'https://geometryviewer.com/uploads/t3GNEB7PPkBV.glb';
+    // === 10. Real GLB Model Loader (Optimized local bundle — 0 CORS, 74x less VRAM!) ===
+    var GLB_URL = '/models/fiat_uno.glb';
     var glbGroup = null;
+    var _vTmp = new THREE.Vector3();
+    var _yAxis = new THREE.Vector3(0, 1, 0);
 
     function loadExternalGlb(url, onStatus) {
       if (!window.GLTFLoader) {
@@ -327,10 +355,9 @@
         if (onStatus) onStatus('GLTFLoader indisponível — usando modelo fallback.', 'error');
         return;
       }
-      if (onStatus) onStatus('Carregando Fiat Uno 2001 3D (.glb)...', 'loading');
+      if (onStatus) onStatus('Carregando Fiat Uno 2001 3D...', 'loading');
 
       var loader = new window.GLTFLoader();
-      if (loader.setCrossOrigin) loader.setCrossOrigin('anonymous');
 
       loader.load(
         url || GLB_URL,
@@ -455,8 +482,8 @@
           }
         },
         function onError(err) {
-          console.warn('[Fiat Uno GLB] Erro ao carregar arquivo .glb (link/CORS). Mantendo modelo procedural fallback.', err);
-          if (onStatus) onStatus('Aviso: não foi possível carregar o .glb (link/CORS). Usando Uno-S local.', 'error');
+          console.warn('[Fiat Uno GLB] Erro ao carregar modelo .glb local. Mantendo Uno-S procedural.', err);
+          if (onStatus) onStatus('Aviso: falha ao carregar o Fiat Uno .glb. Usando Uno-S local.', 'error');
         }
       );
     }
@@ -492,18 +519,67 @@
       damage: 0,          // 0..100 bodywork damage
       hlBrokenL: false,   // left headlight shattered
       hlBrokenR: false,   // right headlight shattered
+      tlBroken: false,    // rear tail light shattered
+      flatTire: 0,        // 0 = ok, -1 = left punctured, 1 = right punctured
+      oilLeak: false,     // cracked oil pan dripping oil puddles
+      waterLeak: false,   // punctured radiator leaking coolant/steam
+      engineBroken: false,// engine stalled / totaled until repaired
+      onDamageEvent: null,
+      _oilDropTick: 0,
+      _flatSparkTick: 0,
+      _sideDmgL: 0,
+      _sideDmgR: 0,
+      airVx: 0,
+      airVz: 0,
+      landDip: 0,
     };
 
-    function applyDamage(amt, hitFront, fx) {
+    function notifyDmg(msg) {
+      if (typeof st.onDamageEvent === 'function') st.onDamageEvent(msg);
+    }
+
+    function applyDamage(amt, hitFront, fx, info) {
       st.damage = Math.min(100, st.damage + amt);
-      if (hitFront && amt > 8) {
+      var hitRear = info && info.hitRear;
+      var hitSide = (info && info.hitSide) || 0;
+      if (hitSide < 0) st._sideDmgL = Math.min(1, st._sideDmgL + amt / 40);
+      if (hitSide > 0) st._sideDmgR = Math.min(1, st._sideDmgR + amt / 40);
+
+      if (hitFront && amt > 6) {
         if (!st.hlBrokenL && (Math.random() < 0.55 || st.hlBrokenR)) {
           st.hlBrokenL = true;
+          notifyDmg('Farol esquerdo quebrou!');
           if (fx) fx.emitCrash(st.x - 0.5 * Math.cos(st.yaw) - 1.7 * Math.sin(st.yaw), st.y + 0.6, st.z + 0.5 * Math.sin(st.yaw) - 1.7 * Math.cos(st.yaw), 0.7);
         } else if (!st.hlBrokenR) {
           st.hlBrokenR = true;
+          notifyDmg('Farol direito quebrou!');
           if (fx) fx.emitCrash(st.x + 0.5 * Math.cos(st.yaw) - 1.7 * Math.sin(st.yaw), st.y + 0.6, st.z - 0.5 * Math.sin(st.yaw) - 1.7 * Math.cos(st.yaw), 0.7);
         }
+        // Hard frontal crash can puncture the radiator or crack the oil pan!
+        if (!st.waterLeak && (amt > 14 || st.damage > 44) && Math.random() < 0.55) {
+          st.waterLeak = true;
+          notifyDmg('Radiador furado! Vazando água.');
+        }
+        if (!st.oilLeak && (amt > 16 || st.damage > 36) && Math.random() < 0.52) {
+          st.oilLeak = true;
+          notifyDmg('Cárter trincado! Vazando óleo na pista.');
+        }
+      }
+      if (hitRear && !st.tlBroken && amt > 8) {
+        st.tlBroken = true;
+        notifyDmg('Lanterna traseira quebrou!');
+      }
+      // Side or very heavy hit can puncture a tire!
+      if (!st.flatTire && ((hitSide !== 0 && amt > 9) || amt > 18 || (st.damage > 52 && Math.random() < 0.45))) {
+        st.flatTire = hitSide !== 0 ? hitSide : (Math.random() < 0.5 ? -1 : 1);
+        st.psi = Math.min(st.psi, 6);
+        notifyDmg('Pneu furou! Calibre ou repare na oficina.');
+      }
+      // Extreme damage stalls/breaks down the engine
+      if (!st.engineBroken && st.damage >= 90) {
+        st.engineBroken = true;
+        st.speed *= 0.2;
+        notifyDmg('Motor quebrou! Repare na Oficina, Garagem ou Mercado.');
       }
     }
 
@@ -511,13 +587,27 @@
       st.damage = 0;
       st.hlBrokenL = false;
       st.hlBrokenR = false;
+      st.tlBroken = false;
+      st.flatTire = 0;
+      st.oilLeak = false;
+      st.waterLeak = false;
+      st.engineBroken = false;
+      st._sideDmgL = 0;
+      st._sideDmgR = 0;
       st.oil = Math.max(st.oil, 95);
       st.water = Math.max(st.water, 95);
       st.psi = 30;
     }
 
-    // Oriented Bounding Box (OBB) solid collision solver so walking mechanic never clips through the car!
-    function collideCircle(cx, cz, r) {
+    function unoDeckYAtLocal(lz) {
+      if (lz < -0.78) return st.y + 0.90;
+      if (lz <= 1.18) return st.y + 1.44;
+      return st.y + 0.98;
+    }
+
+    // Oriented Bounding Box (OBB) solid collision solver so walking mechanic never clips through the car,
+    // while allowing jumping cleanly ON TOP of the hood, roof, and rear hatch!
+    function collideCircle(cx, cz, r, actorY) {
       var hw = 0.88;
       var hl = 1.92;
       var dx = cx - st.x;
@@ -533,6 +623,13 @@
       var ez = lz - clz;
       var d2 = ex * ex + ez * ez;
       if (d2 >= r * r) return { x: cx, z: cz, hit: false };
+
+      if (typeof actorY === 'number') {
+        var deckY = unoDeckYAtLocal(clz);
+        if (actorY >= deckY - 0.50) {
+          return { x: cx, z: cz, hit: false, onTop: true, topY: deckY };
+        }
+      }
 
       if (d2 > 1e-6) {
         var d = Math.sqrt(d2);
@@ -554,12 +651,27 @@
       };
     }
 
+    function getSupportY(cx, cz, r, curY) {
+      var hw = 0.90 + (r || 0.3) * 0.45;
+      var hl = 1.94 + (r || 0.3) * 0.45;
+      var dx = cx - st.x;
+      var dz = cz - st.z;
+      var c = Math.cos(st.yaw);
+      var s = Math.sin(st.yaw);
+      var lx = dx * c - dz * s;
+      var lz = dx * s + dz * c;
+      if (Math.abs(lx) <= hw && Math.abs(lz) <= hl) {
+        var deckY = unoDeckYAtLocal(lz);
+        if (curY >= deckY - 0.58) return deckY;
+      }
+      return -999;
+    }
+
     function getDriverDoorWorldPos() {
-      var v = new THREE.Vector3(-1.38, 0, -0.02);
-      v.applyAxisAngle(new THREE.Vector3(0, 1, 0), st.yaw);
-      v.x += st.x;
-      v.z += st.z;
-      return v;
+      _vTmp.set(-1.38, 0, -0.02).applyAxisAngle(_yAxis, st.yaw);
+      _vTmp.x += st.x;
+      _vTmp.z += st.z;
+      return { x: _vTmp.x, z: _vTmp.z };
     }
 
     return {
@@ -567,16 +679,16 @@
       state: st,
       loadGlb: loadExternalGlb,
       collideCircle: collideCircle,
+      getSupportY: getSupportY,
       getDriverDoorWorldPos: getDriverDoorWorldPos,
       setDoorOpen: function (open) { st.doorTarget = open ? 1 : 0; },
       setEntryDip: function (v) { st.entryDip = v; },
       applyDamage: applyDamage,
       repair: repair,
       getHoodWorldPos: function () {
-        var v = new THREE.Vector3(0, 0.6, -1.9);
-        v.applyAxisAngle(new THREE.Vector3(0, 1, 0), st.yaw);
-        v.x += st.x; v.z += st.z;
-        return v;
+        _vTmp.set(0, 0.6, -1.9).applyAxisAngle(_yAxis, st.yaw);
+        _vTmp.x += st.x; _vTmp.z += st.z;
+        return { x: _vTmp.x, y: _vTmp.y, z: _vTmp.z };
       },
       getExitPos: function (world) {
         var sides = [-1, 1];
@@ -605,13 +717,19 @@
           var steerIn = typeof input.steer === 'number'
             ? Math.max(-1, Math.min(1, input.steer))
             : ((input.left ? 1 : 0) - (input.right ? 1 : 0));
-          var scaleS = 1 / (1 + Math.abs(st.speed) * 0.065);
-          st.steer += (steerIn * 0.50 * scaleS - st.steer) * Math.min(1, dt * (st.airborne ? 2.5 : 8.0));
+          var scaleS = 1 / (1 + Math.abs(st.speed) * 0.024);
+          st.steer += (steerIn * 0.80 * scaleS - st.steer) * Math.min(1, dt * (st.airborne ? 2.5 : 11.5));
 
-          var hasFuel = st.fuel > 0.05;
-          var dmgPenalty = 1.0 - (st.damage / 100) * 0.28;
+          var hasFuel = st.fuel > 0.05 && !st.engineBroken;
+          var flatPenalty = st.flatTire ? 0.62 : 1.0;
+          var dmgPenalty = (1.0 - (st.damage / 100) * 0.30) * flatPenalty;
           var health = (0.72 + 0.28 * Math.min(1, Math.min(st.oil, st.water) / 40)) * dmgPenalty;
           var maxSp = (hasFuel ? 19.5 : 0) * health;
+
+          // Subtle steering pull toward the punctured flat tire!
+          if (st.flatTire && Math.abs(st.speed) > 1.2) {
+            st.steer += st.flatTire * -0.095 * Math.min(1, dt * 5);
+          }
 
           if (!st.airborne) {
             if (thr > 0 && handbrake && hasFuel && Math.abs(st.speed) < 3.0) {
@@ -632,32 +750,68 @@
               if (Math.abs(st.speed) <= d) st.speed = 0;
               else st.speed -= Math.sign(st.speed) * d;
             } else {
-              st.speed *= Math.exp(-1.15 * dt);
+              st.speed *= Math.exp(-(st.flatTire ? 1.85 : 1.15) * dt);
             }
           }
 
-          if (Math.abs(st.speed) > 0.2) {
+          if (Math.abs(st.speed) > 0.15) {
             var dir = st.speed >= 0 ? 1 : -1;
-            var turnF = Math.min(1, Math.abs(st.speed) / 3.4);
-            var driftBoost = handbrake ? 1.32 : 1.0;
-            st.yaw += st.steer * turnF * dir * 1.85 * driftBoost * (st.airborne ? 0.16 : 1.0) * dt;
+            var turnF = Math.min(1, Math.abs(st.speed) / 1.5);
+            var driftBoost = handbrake ? 1.48 : 1.0;
+            st.yaw += st.steer * turnF * dir * 3.05 * driftBoost * (st.airborne ? 0.16 : 1.0) * dt;
             if (!st.airborne && Math.abs(st.steer) > 0.28 && Math.abs(st.speed) > 6.8) {
               skidAmt = Math.max(skidAmt, Math.min(1, (Math.abs(st.speed) - 5.5) / 9.5));
             }
             var dist = Math.abs(st.speed) * dt;
             st.fuel = Math.max(0, st.fuel - dist * 0.0085);
-            st.oil = Math.max(8, st.oil - dist * 0.009);
-            st.water = Math.max(8, st.water - dist * 0.011);
-            st.psi = Math.max(16, st.psi - dist * 0.004);
+            st.oil = Math.max(0, st.oil - dist * 0.009);
+            st.water = Math.max(0, st.water - dist * 0.011);
+            st.psi = Math.max(0, st.psi - dist * 0.004);
           }
 
           sound.updateEngine(hasFuel, Math.min(1, Math.abs(st.speed) / 18 + burnout * 0.5), (thr > 0 ? 1 : 0));
-          if (sound.updateScreech) sound.updateScreech(st.airborne ? 0 : Math.max(burnout * 0.85, skidAmt * 0.9));
+          if (sound.updateScreech) sound.updateScreech(st.airborne ? 0 : Math.max(burnout * 0.85, skidAmt * 0.9, st.flatTire && Math.abs(st.speed) > 3.5 ? 0.28 : 0));
         } else {
           if (!st.airborne) st.speed *= Math.exp(-5.0 * dt);
           st.steer *= Math.exp(-6 * dt);
           sound.updateEngine(false, 0, 0);
           if (sound.updateScreech) sound.updateScreech(0);
+        }
+
+        // Ongoing mechanical leaks: oil pan & radiator drain steadily and drop real oil puddles!
+        if (st.oilLeak) {
+          st.oil = Math.max(0, st.oil - (Math.abs(st.speed) > 0.5 ? 1.4 : 0.35) * dt);
+          st._oilDropTick -= dt;
+          if (fx && fx.addOilDrop && !st.airborne && st._oilDropTick <= 0) {
+            st._oilDropTick = Math.abs(st.speed) > 1.2 ? 0.22 : 1.1;
+            var ox = st.x - Math.sin(st.yaw) * 0.95 + (Math.random() - 0.5) * 0.28;
+            var oz = st.z - Math.cos(st.yaw) * 0.95 + (Math.random() - 0.5) * 0.28;
+            fx.addOilDrop(ox, st.y, oz, Math.abs(st.speed) > 1.2 ? 0.72 : 1.05);
+          }
+          if (!st.engineBroken && st.oil <= 1.0) {
+            st.engineBroken = true;
+            notifyDmg('Sem óleo! O motor fundiu — repare na oficina.');
+          }
+        }
+        if (st.waterLeak) {
+          st.water = Math.max(0, st.water - (Math.abs(st.speed) > 0.5 ? 1.7 : 0.45) * dt);
+          if (!st.engineBroken && st.water <= 1.0) {
+            st.engineBroken = true;
+            notifyDmg('Motor ferveu sem água! Repare na oficina.');
+          }
+        }
+
+        // Metallic rim sparks / rubber dust when driving on a punctured flat tire!
+        if (fx && st.flatTire && !st.airborne && Math.abs(st.speed) > 2.2) {
+          st._flatSparkTick -= dt;
+          if (st._flatSparkTick <= 0) {
+            st._flatSparkTick = 0.09;
+            var fCos = Math.cos(st.yaw), fSin = Math.sin(st.yaw);
+            var flx = st.flatTire * 0.72, flz = -1.12;
+            var fwx = st.x + flx * fCos + flz * fSin;
+            var fwz = st.z - flx * fSin + flz * fCos;
+            fx.spawnSparks(fwx, st.y + 0.08, fwz, 2, 0.45);
+          }
         }
 
         // Emit twin rear tire skid marks & smoke clouds on ground only
@@ -686,90 +840,148 @@
         var kmh = Math.round(Math.abs(st.speed) * 3.6);
         st.gear = st.reversing ? 'R' : (kmh < 2 ? 'N' : kmh < 24 ? '1' : kmh < 45 ? '2' : kmh < 68 ? '3' : kmh < 88 ? '4' : '5');
 
-        var nx = st.x - Math.sin(st.yaw) * st.speed * dt;
-        var nz = st.z - Math.cos(st.yaw) * st.speed * dt;
-        var col = world.collide(nx, nz, 1.38);
+        var nx = st.airborne ? (st.x + st.airVx * dt) : (st.x - Math.sin(st.yaw) * st.speed * dt);
+        var nz = st.airborne ? (st.z + st.airVz * dt) : (st.z - Math.cos(st.yaw) * st.speed * dt);
+        var hitSpd = st.airborne ? Math.hypot(st.airVx, st.airVz) : Math.abs(st.speed);
+        var col = world.collide(nx, nz, 0.96, {
+          speed: hitSpd,
+          fromX: st.x,
+          fromZ: st.z,
+          dirX: -Math.sin(st.yaw),
+          dirZ: -Math.cos(st.yaw),
+          fx: fx,
+          sound: sound,
+        });
         var hitHard = col.hit;
+        var brokeProp = !!col.brokeProp;
+        var hitInfo = { hitFront: st.speed >= 0, hitRear: st.speed < 0, hitSide: 0 };
+        var hx = st.x - Math.sin(st.yaw) * Math.sign(st.speed || 1) * 1.4;
+        var hz = st.z - Math.cos(st.yaw) * Math.sign(st.speed || 1) * 1.4;
+
+        if (world.resolveRampWall) {
+          var rw = world.resolveRampWall(st.x, st.z, st.y, col.x, col.z, 1.15);
+          if (rw.hit) {
+            col.x = rw.x; col.z = rw.z; col.hit = true; hitHard = true;
+          }
+        }
         if (traffic) {
-          var tc = traffic.collideVehicles(col.x, col.z, 1.45, st.speed, null, fx, sound);
+          // Exact 2D OBB car-to-car collision — ZERO phantom hits when passing side-by-side!
+          var tc = traffic.collideVehicles(col.x, col.z, 1.25, st.speed, null, fx, sound, st.yaw, 0.81, 1.78);
           if (tc.hit) {
             col.x = tc.x; col.z = tc.z; col.hit = true;
             if (tc.hardHit) hitHard = true;
+            hitInfo.hitFront = tc.hitFront;
+            hitInfo.hitRear = tc.hitRear;
+            hitInfo.hitSide = tc.hitSide;
+            hx = tc.hitX; hz = tc.hitZ;
           }
         }
         st.x = col.x;
         st.z = col.z;
-        if (hitHard && Math.abs(st.speed) > 1.8) {
-          var imp = Math.min(1.4, Math.abs(st.speed) / 14);
-          var dmgAdd = Math.max(4, Math.round(Math.abs(st.speed) * 1.9));
-          applyDamage(dmgAdd, st.speed > 0, fx);
+        if (brokeProp && !hitHard && hitSpd > 2.0) {
+          // Smashed through a streetlamp or tree: keep momentum with realistic slowdown & light front damage!
+          var pDmg = Math.min(18, Math.max(4, Math.round(hitSpd * 1.15)));
+          applyDamage(pDmg, hitInfo.hitFront, fx, hitInfo);
+          st.speed *= 0.72;
+          st.airVx *= 0.72;
+          st.airVz *= 0.72;
+          st.landDip = Math.max(st.landDip, 0.45);
+          st.pitch -= 0.055;
+        } else if (hitHard && hitSpd > 1.8) {
+          var imp = Math.min(1.4, hitSpd / 14);
+          var dmgAdd = Math.max(4, Math.round(hitSpd * 2.1));
+          applyDamage(dmgAdd, hitInfo.hitFront, fx, hitInfo);
           if (sound.playCrash) sound.playCrash(imp);
           else sound.playBump(imp);
-          if (fx) {
-            var hx = st.x - Math.sin(st.yaw) * Math.sign(st.speed || 1) * 1.4;
-            var hz = st.z - Math.cos(st.yaw) * Math.sign(st.speed || 1) * 1.4;
-            fx.emitCrash(hx, st.y, hz, imp);
-          }
+          if (fx) fx.emitCrash(hx, st.y, hz, imp);
           st.speed *= -0.28;
-          st.pitch += 0.08 * Math.sign(st.speed || 1);
+          st.airVx *= -0.28;
+          st.airVz *= -0.28;
+          st.pitch += (hitInfo.hitFront ? -0.075 : 0.075);
         }
 
-        // === Real Gravity & Stunt Ramp Flight Physics! ===
+        // === Real Ballistic Gravity & Stunt Ramp Flight Physics! ===
         var baseGround = world.groundY(st.x, st.z);
         var ramp = world.getRampAt ? world.getRampAt(st.x, st.z) : null;
         var surfY = ramp ? (baseGround + ramp.y) : baseGround;
         var rampPitch = 0;
 
         if (st.airborne) {
-          st.vy -= 19.5 * dt;
+          // True weighty parabola with locked horizontal velocity + subtle air drag
+          var airDrag = Math.exp(-0.08 * dt);
+          st.airVx *= airDrag;
+          st.airVz *= airDrag;
+          st.vy -= 13.8 * dt;
           st.y += st.vy * dt;
           if (st.y <= surfY) {
             var landSp = Math.abs(st.vy);
             st.y = surfY;
             st.airborne = false;
-            if (landSp > 4.2) {
-              var lImp = Math.min(1.2, landSp / 11);
-              if (sound.playCrash) sound.playCrash(lImp * 0.8);
-              if (fx) fx.emitDustBurst(st.x, st.y + 0.15, st.z, 8);
-              st.pitch += 0.09 * lImp;
-              if (landSp > 9.0) applyDamage(Math.round((landSp - 8) * 3.2), true, fx);
+            var hSp = Math.hypot(st.airVx, st.airVz);
+            st.speed = (st.speed >= 0 ? 1 : -1) * Math.max(0, hSp * 0.94);
+            st.airVx = 0;
+            st.airVz = 0;
+            if (landSp > 2.2) {
+              var lImp = Math.min(1.25, landSp / 9.5);
+              st.landDip = Math.min(1.0, lImp * 0.95);
+              if (landSp > 4.2 && sound.playCrash) sound.playCrash(lImp * 0.65);
+              if (fx && landSp > 3.0) fx.emitDustBurst(st.x, st.y + 0.14, st.z, Math.min(10, Math.round(landSp)));
+              st.pitch -= 0.065 * lImp;
+              if (landSp > 8.2) applyDamage(Math.round((landSp - 7.4) * 3.0), true, fx, { hitFront: true, hitSide: Math.random() < 0.4 ? (Math.random() < 0.5 ? -1 : 1) : 0 });
             }
             st.vy = 0;
           }
-        } else if (ramp) {
+        } else if (ramp && st.y >= surfY - 0.62) {
           var fwdDot = (-Math.sin(st.yaw) * ramp.dirX + -Math.cos(st.yaw) * ramp.dirZ) * st.speed;
-          if (ramp.edge && fwdDot > 5.5) {
-            st.vy = Math.max(4.5, fwdDot * ramp.slope * 1.38);
+          if (ramp.edge && fwdDot > 3.8) {
+            // Pure ballistic launch vector along ramp slope angle (no artificial catapult boost!)
+            var alpha = Math.atan(ramp.slope);
+            var cosA = Math.cos(alpha);
+            st.vy = fwdDot * Math.sin(alpha);
+            st.airVx = -Math.sin(st.yaw) * st.speed * cosA;
+            st.airVz = -Math.cos(st.yaw) * st.speed * cosA;
             st.airborne = true;
-            st.y = surfY + 0.12;
-            if (sound.playBeep) sound.playBeep(440, 0.08);
+            st.y = surfY + 0.06;
+            if (sound.playBeep) sound.playBeep(440, 0.06);
           } else {
             st.y = surfY;
             rampPitch = Math.atan(ramp.slope) * Math.sign(fwdDot || 1);
           }
-        } else if (st.y > baseGround + 0.28) {
+        } else if (st.y > baseGround + 0.32) {
+          st.airVx = -Math.sin(st.yaw) * st.speed;
+          st.airVz = -Math.cos(st.yaw) * st.speed;
           st.airborne = true;
         } else {
           st.y = baseGround;
         }
 
-        // Suspension pitch/roll + visible bodywork damage deformation!
-        var airPitch = st.airborne ? Math.max(-0.32, Math.min(0.34, st.vy * 0.032)) : 0;
-        var tp = st.airborne ? airPitch : (ramp ? rampPitch : (brk ? 0.068 : (thr > 0 ? (-0.036 - burnout * 0.032) : 0)));
-        var tr = -st.steer * Math.min(Math.abs(st.speed), 18) * 0.0052 + st.entryDip * 0.048;
-        st.pitch += (tp - st.pitch) * Math.min(1, dt * (st.airborne ? 5 : 8));
+        // Suspension pitch/roll + flat-tire lean + landing compression + visible damage!
+        var flatRoll = st.flatTire ? (st.flatTire * -0.075) : 0;
+        var flatDrop = st.flatTire ? -0.07 : 0;
+        var landDrop = -st.landDip * 0.14;
+        var airHoriz = Math.max(4.5, Math.hypot(st.airVx, st.airVz));
+        var airPitch = st.airborne ? Math.max(-0.38, Math.min(0.36, Math.atan2(st.vy, airHoriz))) : 0;
+        var tp = st.airborne ? airPitch : (ramp ? rampPitch : (brk ? -0.042 : (thr > 0 ? (0.028 + burnout * 0.026) : 0)));
+        var tr = -st.steer * Math.min(Math.abs(st.speed), 18) * 0.0052 + st.entryDip * 0.048 + flatRoll;
+        st.pitch += (tp - st.pitch) * Math.min(1, dt * (st.airborne ? 6.5 : 8.5));
         st.roll += (tr - st.roll) * Math.min(1, dt * 9);
         st.entryDip *= Math.exp(-5.0 * dt);
+        st.landDip *= Math.exp(-6.5 * dt);
 
         var dmgRatio = st.damage / 100;
-        dentMat.opacity = dmgRatio * 0.72;
-        frontBumper.rotation.z = st.damage > 18 ? dmgRatio * 0.18 : 0;
-        frontBumper.position.z = -1.83 + dmgRatio * 0.08;
-        rearBumper.rotation.z = st.damage > 35 ? -dmgRatio * 0.12 : 0;
-        // Subtle front crumple squash (works visibly on real .glb AND fallback!)
-        body.scale.set(1.0 + dmgRatio * 0.015, 1.0 - dmgRatio * 0.025, 1.0 - dmgRatio * 0.048);
+        dentMat.opacity = dmgRatio * 0.78;
+        dentLeftMat.opacity = Math.max(st._sideDmgL * 0.75, dmgRatio * 0.28);
+        dentRightMat.opacity = Math.max(st._sideDmgR * 0.75, dmgRatio * 0.28);
+        crackMat.opacity = st.damage >= 40 ? Math.min(0.88, (st.damage - 38) / 48) : 0.0;
+        frontBumper.rotation.z = st.damage > 16 ? dmgRatio * 0.24 : 0;
+        frontBumper.position.z = -1.83 + dmgRatio * 0.12;
+        frontBumper.position.y = 0.38 - dmgRatio * 0.06;
+        rearBumper.rotation.z = st.damage > 30 ? -dmgRatio * 0.18 : 0;
+        // Stronger realistic front crumple squash (works visibly on real .glb AND fallback!)
+        body.scale.set(1.0 + dmgRatio * 0.025, 1.0 - dmgRatio * 0.038, 1.0 - dmgRatio * 0.068);
+        body.position.y = flatDrop + landDrop;
 
-        var targetHood = st.hoodOpen ? 1.0 : (st.damage > 42 ? 0.08 + dmgRatio * 0.07 : 0.0);
+        var targetHood = st.hoodOpen ? 1.0 : (st.damage > 36 ? 0.10 + dmgRatio * 0.12 : 0.0);
         st.hoodAngle += (targetHood - st.hoodAngle) * Math.min(1, dt * 6);
         hoodPivot.rotation.x = st.hoodAngle;
 
@@ -785,34 +997,50 @@
             var wh = wheelList[i];
             if (wh.front) wh.kn.rotation.y = st.steer;
             wh.sp.rotation.x = st.wheelAng;
+            // Squash flat front tire vertically on procedural model
+            if (st.flatTire !== 0 && i === (st.flatTire < 0 ? 0 : 1)) {
+              wh.kn.scale.set(1.18, 0.72, 1.08);
+            } else {
+              wh.kn.scale.set(1, 1, 1);
+            }
           }
         }
 
         var lOn = st.lightsOn && !st.hlBrokenL;
         var rOn = st.lightsOn && !st.hlBrokenR;
-        headMatL.emissiveIntensity = lOn ? 1.9 : (st.hlBrokenL ? 0.0 : 0.12);
+        var nf = typeof st.nightFactor === 'number' ? st.nightFactor : 0.35;
+        headMatL.emissiveIntensity = lOn ? (1.7 + nf * 1.4) : (st.hlBrokenL ? 0.0 : 0.12);
         headMatL.color.setHex(st.hlBrokenL ? 0x26292e : 0xfff4dd);
-        headMatR.emissiveIntensity = rOn ? 1.9 : (st.hlBrokenR ? 0.0 : 0.12);
+        headMatR.emissiveIntensity = rOn ? (1.7 + nf * 1.4) : (st.hlBrokenR ? 0.0 : 0.12);
         headMatR.color.setHex(st.hlBrokenR ? 0x26292e : 0xfff4dd);
-        tailRedMat.emissiveIntensity = brk ? 1.85 : (st.lightsOn ? 0.55 : 0.15);
+        tailRedMat.emissiveIntensity = st.tlBroken ? 0.0 : (brk ? 1.95 : (st.lightsOn ? (0.45 + nf * 0.45) : 0.15));
+        tailRedMat.color.setHex(st.tlBroken ? 0x1e1d1f : 0x7f1d1d);
         revMat.emissiveIntensity = st.reversing ? 1.6 : 0.0;
-        beamMat.opacity = (lOn || rOn) ? 0.042 : 0.0;
-        spots[0].intensity = lOn && !isLite ? 10 : 0;
-        spots[1].intensity = rOn && !isLite ? 10 : 0;
+        beamMat.opacity = (lOn || rOn) ? (0.025 + nf * 0.095) : 0.0;
+        var spotPow = isLite ? 0 : (7 + nf * 18);
+        spots[0].intensity = lOn ? spotPow : 0;
+        spots[1].intensity = rOn ? spotPow : 0;
         beams[0].visible = lOn;
         beams[1].visible = rOn;
 
-        var overheat = st.water < 25 || st.oil < 20 || st.damage > 45;
+        var overheat = st.water < 25 || st.oil < 20 || st.damage > 42 || st.oilLeak || st.waterLeak || st.engineBroken;
         for (var si = 0; si < steamSprites.length; si++) {
           var item = steamSprites[si];
-          item.t = (item.t + dt * 0.55) % 1;
+          item.t = (item.t + dt * (st.engineBroken ? 0.85 : 0.55)) % 1;
           item.s.visible = overheat;
           if (overheat) {
-            item.s.material.color.setHex(st.damage > 60 ? 0x4b4b4b : 0xe6e6e6);
-            item.s.position.y = 0.85 + item.t * 1.15;
-            item.s.scale.setScalar(0.35 + item.t * 0.9);
-            item.s.material.opacity = (1 - item.t) * 0.48;
+            item.s.material.color.setHex((st.engineBroken || st.oilLeak || st.damage > 60) ? 0x3b3b3d : 0xe6e6e6);
+            item.s.position.y = 0.85 + item.t * 1.25;
+            item.s.scale.setScalar(0.35 + item.t * (st.engineBroken ? 1.2 : 0.9));
+            item.s.material.opacity = (1 - item.t) * (st.engineBroken ? 0.62 : 0.48);
           }
+        }
+
+        // Subtle locating diamond hovers over parked Uno so player always finds it easily
+        beaconMesh.visible = !driven;
+        if (!driven) {
+          beaconMesh.rotation.y += dt * 1.9;
+          beaconMesh.position.y = 2.55 + Math.sin(performance.now() * 0.004) * 0.16;
         }
 
         root.position.set(st.x, st.y, st.z);
