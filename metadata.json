@@ -1,0 +1,5 @@
+{
+  "name": "Oficina do Uno",
+  "description": "Jogo de mecânica em primeira pessoa em 3D (Three.js).",
+  "requestFramePermissions": []
+}
