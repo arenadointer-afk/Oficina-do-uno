@@ -400,6 +400,7 @@
         mercadoSign: makeSign('MERCADO', 'LANCHES · PEÇAS · KIT', '#14532d', '#facc15', '#ffffff', a),
         bancoSign: makeSign('BANCO SOL', 'SAQUE · DEPÓSITO', '#1e293b', '#38bdf8', '#f8fafc', a),
         roupasSign: makeSign('LOJA ROUPAS', 'ESTILO & BONÉS', '#701a75', '#f472b6', '#fdf4ff', a),
+        armasSign: makeSign('LOJA ARMAS', 'PISTOLA · DOZE · SMG', '#271212', '#ef4444', '#fef2f2', a),
         garagemSign: makeSign('GARAGEM', 'ESTACIONE & REPARE', '#27272a', '#fb923c', '#ffedd5', a),
         pegboard: makePegboard(a),
         contactShadow: makeContactShadow(),

@@ -17,6 +17,12 @@
     var wantedLevel = 0;
     var wantedCoolTimer = 0;
     var policeCatchCd = 0;
+    var policeOfficers = [];
+    var soundCars = []; // the 4 custom GLB sound-system cars with vibing NPCs inside
+    var musicBeat = 0; // live bass energy 0..1 from playing audio
+    var musicActive = false; // uniformed cops dismounted from police cars (up to 3 per car)
+    var onPlayerShot = null;
+    var playerIsDead = false;
     var sirenPhase = 0;
     var onPoliceCatch = null;
 
@@ -261,6 +267,231 @@
 
     function makePoliceCar() {
       return buildSculptedCar('sedan', 0x0f1f3d, true);
+    }
+
+
+    // === 1A-SOUND. Custom GLB Sound-System Cars with Vibing NPCs Inside! ===
+    var SOUND_CAR_SPECS = [
+      {
+        kind: "car", model: "gol_gti", soundId: "gol_gti",
+        soundName: "Gol 2000 GTI G2",
+        glbUrl: "/models/gol_gti.glb",
+        rotY: 0, targetLen: 3.88, fallbackKind: "hatch", color: 0xb91c1c, ledColor: 0xff2b7a,
+        speed: 7.4, initX: -52, initZ: 5.4, initDir: 1, hasBed: false,
+      },
+      {
+        kind: "car", model: "uno_1994", soundId: "uno_1994",
+        soundName: "Fiat Uno 1994",
+        glbUrl: "/models/uno_1994.glb",
+        rotY: -Math.PI / 2, targetLen: 3.64, fallbackKind: "hatch", color: 0xe2e8f0, ledColor: 0x38bdf8,
+        speed: 7.2, initX: 38, initZ: -26.6, initDir: 1, hasBed: false,
+      },
+      {
+        kind: "car", model: "carro_de_som", soundId: "carro_de_som",
+        soundName: "Carro de Som",
+        glbUrl: "/models/carro_de_som.glb",
+        rotY: Math.PI, targetLen: 4.35, fallbackKind: "pickup", color: 0xf59e0b, ledColor: 0xfacc15,
+        speed: 6.2, initX: -48, initZ: 30.6, initDir: -1, hasBed: true,
+      },
+      {
+        kind: "car", model: "saveiro", soundId: "saveiro",
+        soundName: "VW Saveiro",
+        glbUrl: "/models/saveiro.glb",
+        rotY: 0, targetLen: 4.25, fallbackKind: "pickup", color: 0x2563eb, ledColor: 0xa855f7,
+        speed: 7.5, initX: 78, initZ: -1.4, initDir: -1, hasBed: true,
+      },
+    ];
+
+    function makeCabinNpc(shirtHex, skinHex, hairHex, x, y, z, isDriver, isBedDancer) {
+      var ng = new THREE.Group();
+      ng.position.set(x, y, z);
+      var torsoMat = new THREE.MeshStandardMaterial({ color: shirtHex, roughness: 0.78 });
+      var skinMat = new THREE.MeshStandardMaterial({ color: skinHex, roughness: 0.62 });
+      var hairMat = new THREE.MeshStandardMaterial({ color: hairHex, roughness: 0.88 });
+      var glassesMat = new THREE.MeshStandardMaterial({ color: 0x0b0d10, roughness: 0.2, metalness: 0.6 });
+
+      var body = new THREE.Group();
+      ng.add(body);
+      var torso = new THREE.Mesh(new THREE.BoxGeometry(0.30, isBedDancer ? 0.44 : 0.34, 0.19), torsoMat);
+      torso.position.y = isBedDancer ? 0.56 : 0.20;
+      body.add(torso);
+
+      var headPiv = new THREE.Group();
+      headPiv.position.y = isBedDancer ? 0.86 : 0.44;
+      body.add(headPiv);
+      var head = new THREE.Mesh(new THREE.SphereGeometry(0.118, 9, 7), skinMat);
+      headPiv.add(head);
+      var hair = new THREE.Mesh(new THREE.SphereGeometry(0.124, 9, 5, 0, Math.PI * 2, 0, Math.PI * 0.56), hairMat);
+      hair.position.y = 0.015;
+      headPiv.add(hair);
+      // Stylish sunglasses
+      var shades = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.045, 0.06), glassesMat);
+      shades.position.set(0, 0.01, -0.105);
+      headPiv.add(shades);
+
+      var arms = [];
+      for (var sa = -1; sa <= 1; sa += 2) {
+        var ap = new THREE.Group();
+        ap.position.set(sa * 0.19, isBedDancer ? 0.72 : 0.31, 0);
+        var am = new THREE.Mesh(new THREE.BoxGeometry(0.085, 0.32, 0.085), torsoMat);
+        am.position.y = -0.14;
+        ap.add(am);
+        body.add(ap);
+        arms.push(ap);
+      }
+
+      if (isBedDancer) {
+        var legMat = new THREE.MeshStandardMaterial({ color: 0x1f2937, roughness: 0.88 });
+        for (var sl = -1; sl <= 1; sl += 2) {
+          var leg = new THREE.Mesh(new THREE.BoxGeometry(0.10, 0.38, 0.11), legMat);
+          leg.position.set(sl * 0.08, 0.18, 0);
+          ng.add(leg);
+        }
+      }
+
+      return {
+        g: ng, body: body, head: headPiv, arms: arms,
+        baseY: y, isDriver: !!isDriver, isBedDancer: !!isBedDancer,
+        phaseOff: Math.random() * 6.28,
+      };
+    }
+
+    function loadSoundCarGlb(spec, bodyGrp, fallbackMeshes, fallbackWheels, cabinGroup) {
+      if (!window.GLTFLoader) return;
+      var loader = new window.GLTFLoader();
+      loader.load(
+        spec.glbUrl,
+        function (gltf) {
+          var model = gltf.scene || (gltf.scenes && gltf.scenes[0]);
+          if (!model) return;
+          var glassRx = /glass|vidro|windshield|window/i;
+          model.traverse(function (ch) {
+            if (!ch.isMesh) return;
+            ch.castShadow = true;
+            ch.receiveShadow = true;
+            var mats = Array.isArray(ch.material) ? ch.material : [ch.material];
+            var next = mats.map(function (m) {
+              if (!m) return m;
+              if (m.transmission && m.transmission > 0) {
+                var cloned = m.clone();
+                cloned.transmission = 0;
+                cloned.transparent = true;
+                cloned.opacity = 0.38;
+                cloned.depthWrite = false;
+                cloned.side = THREE.DoubleSide;
+                return cloned;
+              }
+              if (glassRx.test(String(m.name || "") + " " + String(ch.name || ""))) {
+                var gCl = m.clone();
+                gCl.transparent = true;
+                gCl.opacity = Math.min(gCl.opacity || 0.45, 0.42);
+                gCl.depthWrite = false;
+                gCl.side = THREE.DoubleSide;
+                return gCl;
+              }
+              return m;
+            });
+            ch.material = Array.isArray(ch.material) ? next : next[0];
+          });
+
+          // Apply exact verified orientation so EVERY GLB car nose faces -Z (forward, never in reverse!)
+          model.rotation.set(0, spec.rotY || 0, 0);
+          model.position.set(0, 0, 0);
+          model.scale.setScalar(1);
+          model.updateMatrixWorld(true);
+          var alBox = new THREE.Box3().setFromObject(model);
+          var alSize = new THREE.Vector3();
+          alBox.getSize(alSize);
+          var curLen = Math.max(alSize.x, alSize.z);
+          var sc = curLen > 0.001 ? spec.targetLen / curLen : 1;
+          model.scale.setScalar(sc);
+          model.updateMatrixWorld(true);
+          var fBox = new THREE.Box3().setFromObject(model);
+          var fCen = new THREE.Vector3();
+          fBox.getCenter(fCen);
+          model.position.x -= fCen.x;
+          model.position.z -= fCen.z;
+          model.position.y -= fBox.min.y;
+          model.updateMatrixWorld(true);
+
+                    // Hide procedural shell & fallback wheels once GLB is ready!
+          for (var i = 0; i < fallbackMeshes.length; i++) fallbackMeshes[i].visible = false;
+          for (var w = 0; w < fallbackWheels.length; w++) fallbackWheels[w].visible = false;
+          bodyGrp.add(model);
+          if (cabinGroup) bodyGrp.add(cabinGroup);
+          console.log("[SoundCar GLB] Carregado:", spec.soundName);
+        },
+        undefined,
+        function (err) {
+          console.warn("[SoundCar GLB] Fallback procedural para", spec.soundName, err);
+        }
+      );
+    }
+
+    function makeSoundCar(spec) {
+      var built = buildSculptedCar(spec.fallbackKind, spec.color, false);
+      // Capture procedural children so we can swap cleanly once the real GLB loads
+      var fallbackMeshes = built.bikeBody.children.slice();
+      var fallbackWheels = built.wheels.slice();
+
+      // Cabin vibing NPCs + pulsing LED party bar + subtle music indicator
+      var cabinGrp = new THREE.Group();
+      var npcs = [
+        makeCabinNpc(0xef4444, pick(skinPalette), 0x1c1512, -0.36, 0.56, -0.18, true, false),
+        makeCabinNpc(0x38bdf8, pick(skinPalette), 0x4b2e19,  0.36, 0.56, -0.18, false, false),
+      ];
+      if (!spec.hasBed) {
+        npcs.push(makeCabinNpc(0xfacc15, pick(skinPalette), 0x0f0e0d, 0.0, 0.58, 0.62, false, false));
+      } else if (spec.model === "saveiro") {
+        // Extra party friend riding/vibing in the Saveiro pickup bed behind the cab!
+        npcs.push(makeCabinNpc(0xec4899, pick(skinPalette), 0x1c1512, 0.0, 0.68, 1.05, false, true));
+      }
+      for (var ni = 0; ni < npcs.length; ni++) cabinGrp.add(npcs[ni].g);
+
+      // Pulsing neon bass LED strip + small speaker cones on rear / roof
+      var ledMat = new THREE.MeshBasicMaterial({ color: spec.ledColor });
+      var ledBar = new THREE.Mesh(new THREE.BoxGeometry(0.92, 0.06, 0.14), ledMat);
+      ledBar.position.set(0, 1.48, spec.hasBed ? -0.15 : 0.05);
+      cabinGrp.add(ledBar);
+
+      var cabinGlow = new THREE.Mesh(
+        new THREE.BoxGeometry(1.12, 0.36, 1.15),
+        new THREE.MeshBasicMaterial({
+          color: spec.ledColor, transparent: true, opacity: 0.16,
+          blending: THREE.AdditiveBlending, depthWrite: false,
+        })
+      );
+      cabinGlow.position.set(0, 0.96, 0.05);
+      cabinGrp.add(cabinGlow);
+
+      // Rear trunk/bed speaker box accents (pulse with the bass!)
+      var spkCones = [];
+      if (spec.hasBed) {
+        var boxMat = new THREE.MeshStandardMaterial({ color: 0x141518, roughness: 0.65, metalness: 0.2 });
+        var spkBox = new THREE.Mesh(new THREE.BoxGeometry(1.18, 0.56, 0.32), boxMat);
+        spkBox.position.set(0, 0.94, 0.42);
+        cabinGrp.add(spkBox);
+        for (var sx = -0.34; sx <= 0.34; sx += 0.34) {
+          var cone = new THREE.Mesh(
+            new THREE.CylinderGeometry(0.13, 0.10, 0.08, 12),
+            new THREE.MeshStandardMaterial({ color: spec.ledColor, roughness: 0.4, metalness: 0.5, emissive: spec.ledColor, emissiveIntensity: 0.35 })
+          );
+          cone.rotation.x = Math.PI / 2;
+          cone.position.set(sx, 0.94, 0.58);
+          cabinGrp.add(cone);
+          spkCones.push(cone);
+        }
+      }
+
+      built.bikeBody.add(cabinGrp);
+      loadSoundCarGlb(spec, built.bikeBody, fallbackMeshes, fallbackWheels, cabinGrp);
+
+      built.vibingNpcs = npcs;
+      built.ledMat = ledMat;
+      built.ledBar = ledBar;
+      built.cabinGlow = cabinGlow;
+      built.spkCones = spkCones;
+      return built;
     }
 
     // === 1B. Sculpted Brazilian City Bus (Ônibus Urbano — Beveled Aerodynamic ExtrudeGeometry!) ===
@@ -610,12 +841,65 @@
         v.psi = Math.min(v.psi || 24, 6);
         if (notifyFn) notifyFn('Pneu furou! Calibre ou repare na oficina.');
       }
+      if (!v.onFire && !v.exploded && v.damage >= 68) {
+        v.onFire = true;
+        v.fireTimer = 9.5;
+        if (!v._fireGrp) {
+          var fg = new THREE.Group();
+          var flOuter = new THREE.Mesh(new THREE.ConeGeometry(0.62, 1.35, 7), new THREE.MeshBasicMaterial({ color: 0xf97316, transparent: true, opacity: 0.88 }));
+          flOuter.position.set(0, 0.55, 0); fg.add(flOuter);
+          var flInner = new THREE.Mesh(new THREE.ConeGeometry(0.36, 0.92, 6), new THREE.MeshBasicMaterial({ color: 0xfef08a, transparent: true, opacity: 0.95 }));
+          flInner.position.set(0, 0.42, 0); fg.add(flInner);
+          fg.position.set(0, 0.95, -1.05);
+          v.g.add(fg);
+          v._fireGrp = fg;
+        }
+        v._fireGrp.visible = true;
+        if (fx && fx.spawnFirePuff) fx.spawnFirePuff(v.x, 1.2, v.z, 1.2);
+        if (notifyFn) notifyFn('Cuidado! O carro pegou fogo!');
+      }
       if (!v.engineBroken && v.damage >= 90) {
         v.engineBroken = true;
         v.curSpeed = 0;
         if (notifyFn) notifyFn('Motor quebrou! Repare na Oficina, Garagem ou Mercado.');
       }
       syncCarDamageVisuals(v);
+      // Animate the 4 Sound-System Cars: vibing NPCs inside, pulsing LEDs & booming speaker cones!
+      for (var sci = 0; sci < soundCars.length; sci++) {
+        var scv = soundCars[sci];
+        var pulse = musicActive ? (0.35 + musicBeat * 0.65) : 0.25;
+        var beatWave = Math.sin(sirenPhase * 0.85 + sci * 1.4);
+        var bounce = (musicActive ? musicBeat : (0.5 + 0.5 * beatWave)) * 0.08;
+        if (scv.vibingNpcs) {
+          for (var vi = 0; vi < scv.vibingNpcs.length; vi++) {
+            var npc = scv.vibingNpcs[vi];
+            var ph = sirenPhase * 0.92 + npc.phaseOff;
+            var bob = Math.sin(ph) * (musicActive ? (0.045 + musicBeat * 0.055) : 0.03);
+            npc.head.rotation.x = Math.sin(ph * 1.05) * (0.22 + pulse * 0.24);
+            npc.head.rotation.z = Math.cos(ph * 0.52) * 0.14;
+            npc.body.position.y = bob;
+            if (npc.isBedDancer) {
+              npc.body.rotation.y = Math.sin(ph * 0.5) * 0.28;
+              npc.arms[0].rotation.x = 2.25 + Math.sin(ph) * 0.45;
+              npc.arms[1].rotation.x = 2.25 - Math.sin(ph) * 0.45;
+            } else if (npc.isDriver) {
+              npc.arms[0].rotation.x = 1.05;
+              npc.arms[1].rotation.x = 1.05 + Math.sin(ph * 0.5) * 0.18;
+            } else {
+              npc.arms[0].rotation.x = 1.65 + Math.sin(ph) * 0.42;
+              npc.arms[1].rotation.x = 0.85 - Math.sin(ph) * 0.35;
+            }
+          }
+        }
+        if (scv.ledBar) scv.ledBar.scale.set(1 + bounce * 1.5, 1 + bounce * 4.5, 1);
+        if (scv.cabinGlow) scv.cabinGlow.material.opacity = musicActive ? (0.08 + musicBeat * 0.28) : 0.08;
+        if (scv.spkCones && scv.spkCones.length) {
+          var coneSc = 1 + (musicActive ? musicBeat * 0.34 : 0.06 * Math.abs(beatWave));
+          for (var spk = 0; spk < scv.spkCones.length; spk++) {
+            scv.spkCones[spk].scale.set(coneSc, 1 + bounce * 3.0, coneSc);
+          }
+        }
+      }
       void fx; void sound;
     }
 
@@ -647,6 +931,8 @@
       v.damage = 0;
       v.hlBrokenL = false; v.hlBrokenR = false; v.tlBroken = false;
       v.flatTire = 0; v.oilLeak = false; v.waterLeak = false; v.engineBroken = false;
+      v.onFire = false; v.exploded = false; v.fireTimer = 0;
+      if (v._fireGrp) v._fireGrp.visible = false;
       v._sideDmgL = 0; v._sideDmgR = 0;
       v.oil = Math.max(v.oil || 0, 95);
       v.water = Math.max(v.water || 0, 95);
@@ -965,8 +1251,14 @@
           tz = Math.max(-88, Math.min(92, anchorZ + (Math.random() - 0.5) * (initial ? 110 : 120)));
           ty = dir > 0 ? Math.PI : 0;
         }
+        var tooCloseToVeh = false;
+        for (var vi = 0; vi < vehicles.length; vi++) {
+          var ov = vehicles[vi];
+          if (ov === v) continue;
+          if (Math.hypot(tx - ov.x, tz - ov.z) < 24) { tooCloseToVeh = true; break; }
+        }
         bestX = tx; bestZ = tz; bestAxis = axis; bestDir = dir; bestYaw = ty;
-        if (Math.hypot(tx - refX, tz - refZ) >= minSafe) break;
+        if (Math.hypot(tx - refX, tz - refZ) >= minSafe && !tooCloseToVeh) break;
       }
 
       v.x = bestX; v.z = bestZ; v.axis = bestAxis; v.dir = bestDir; v.yaw = bestYaw;
@@ -975,28 +1267,19 @@
 
     function spawnVehicles() {
       var specs = [
-        { kind: 'car', model: 'police', speed: 9.8 },
-        { kind: 'car', model: 'police', speed: 10.4 },
-        { kind: 'car', model: 'uno', color: 0x5E1418, speed: 8.6 },
-        { kind: 'car', model: 'uno', color: 0xe2e6ec, speed: 9.2 },
-        { kind: 'car', model: 'uno', color: 0x475569, speed: 8.1 },
-        { kind: 'car', model: 'bus', color: 0xf1f5f9, speed: 7.4 },
-        { kind: 'car', model: 'bus', color: 0xfef3c7, speed: 7.0 },
-        { kind: 'car', model: 'tractor', color: 0x15803d, speed: 5.2 },
-        { kind: 'car', model: 'tractor', color: 0xb91c1c, speed: 5.5 },
-        { kind: 'car', model: 'trike', color: 0x0284c7, speed: 7.8 },
-        { kind: 'car', model: 'trike', color: 0xd97706, speed: 8.2 },
-        { kind: 'car', speed: 8.5, pickup: false },
-        { kind: 'car', speed: 9.8, pickup: true },
-        { kind: 'car', speed: 7.8, pickup: false },
-        { kind: 'car', speed: 10.4, pickup: false },
-        { kind: 'moto', speed: 11.2 },
-        { kind: 'moto', speed: 12.0 },
-        { kind: 'moto', speed: 10.5 },
-        { kind: 'bike', speed: 4.1 },
-        { kind: 'bike', speed: 4.3 },
-        { kind: 'bike', speed: 3.8 },
-        { kind: 'bike', speed: 4.5 },
+        // 1 Police Patrol (keeps streets clean while ready to deploy up to 3 officers on crimes)
+        { kind: 'car', model: 'police', speed: 8.4, initX: 16, initZ: 37.4, initDir: 1 },
+        // 2 City Buses serving the 5 real Pontos de Ônibus (boarding & alighting!)
+        { kind: 'car', model: 'bus', color: 0xf1f5f9, speed: 6.8, isRouteBus: true, initX: -66, initZ: 5.4, initDir: 1 },
+        { kind: 'car', model: 'bus', color: 0xfef3c7, speed: 6.6, isRouteBus: true, initX: 74, initZ: -1.4, initDir: -1 },
+        // 4 Routine Neighborhood Cars (Home Garage -> Beach Curb -> NPC Walks to Sand -> Return Home!)
+        { kind: 'car', model: 'uno', color: 0x5E1418, speed: 7.4, routineIdx: 0 },
+        { kind: 'car', color: 0xe2e8f0, speed: 7.6, pickup: false, routineIdx: 1 },
+        { kind: 'car', color: 0x2563eb, speed: 7.2, pickup: true, routineIdx: 2 },
+        { kind: 'car', model: 'uno', color: 0x475569, speed: 7.0, routineIdx: 3 },
+        // Light ambient bike & moto on outer avenue
+        { kind: 'moto', speed: 8.8, initX: -30, initZ: -33.4, initDir: -1 },
+        { kind: 'bike', speed: 3.8, initX: 12, initZ: 39.6, initDir: 1 },
       ];
       for (var i = 0; i < specs.length; i++) {
         var sp = specs[i];
@@ -1056,8 +1339,63 @@
           flatTire: 0, oilLeak: false, waterLeak: false, engineBroken: false,
           _sideDmgL: 0, _sideDmgR: 0, _oilDropTick: 0, _flatSparkTick: 0, _smokeTick: 0,
         };
-        placeOnLane(v, 0, -2, 0, 0, true);
+        if (typeof sp.initX === 'number' && typeof sp.initZ === 'number') {
+          v.x = sp.initX; v.z = sp.initZ; v.axis = 'x'; v.dir = sp.initDir || 1;
+          v.yaw = v.dir > 0 ? -Math.PI / 2 : Math.PI / 2;
+          v.curSpeed = v.baseSpeed;
+        } else {
+          placeOnLane(v, 0, -2, 0, 0, true);
+        }
+        if (sp.isRouteBus) {
+          v.busRoute = { state: 'cruise', stopId: null, timer: 0, lastStopId: null, stopObj: null, alighted: false, boarded: false };
+        }
+        if (typeof sp.routineIdx === 'number') {
+          v.routineIdx = sp.routineIdx;
+          v.routine = null; // bound cleanly once world.getHomes() is available
+        }
+        v.g.position.set(v.x, 0, v.z);
+        v.g.rotation.y = v.yaw;
         vehicles.push(v);
+      }
+      // Spawn the 4 custom GLB Sound-System Cars right on the main avenues!
+      for (var si = 0; si < SOUND_CAR_SPECS.length; si++) {
+        var sc = SOUND_CAR_SPECS[si];
+        var sb = makeSoundCar(sc);
+        var sv = {
+          kind: "car",
+          model: sc.model,
+          isPolice: false,
+          hasSoundSystem: true,
+          soundId: sc.soundId,
+          soundName: sc.soundName,
+          trackIndex: si,
+          ledColor: sc.ledColor,
+          vibingNpcs: sb.vibingNpcs,
+          ledMat: sb.ledMat,
+          ledBar: sb.ledBar,
+          cabinGlow: sb.cabinGlow,
+          spkCones: sb.spkCones,
+          redLampMat: null, blueLampMat: null, beaconMat: null,
+          baseWheelY: 0.30,
+          crackMesh: sb.crackMesh || null,
+          hlMatL: sb.hlMatL || null, hlMatR: sb.hlMatR || null, tlMat: sb.tlMat || null,
+          g: sb.g, bikeBody: sb.bikeBody, wheels: sb.wheels, legs: null, riderGroup: null,
+          radius: sb.radius,
+          baseSpeed: sc.speed, curSpeed: sc.speed, wheelAng: 0, phase: Math.random() * 6,
+          x: sc.initX, z: sc.initZ,
+          axis: "x", dir: sc.initDir,
+          yaw: sc.initDir > 0 ? -Math.PI / 2 : Math.PI / 2,
+          hasRider: false, hasDriver: true,
+          fallen: false, fallAngle: 0, parked: false, playerDriven: false,
+          fuel: 36, maxFuel: 45, oil: 75, water: 75, psi: 28, maxPsi: 30,
+          damage: 0, hlBrokenL: false, hlBrokenR: false, tlBroken: false,
+          flatTire: 0, oilLeak: false, waterLeak: false, engineBroken: false,
+          _sideDmgL: 0, _sideDmgR: 0, _oilDropTick: 0, _flatSparkTick: 0, _smokeTick: 0,
+        };
+        sv.g.position.set(sv.x, 0, sv.z);
+        sv.g.rotation.y = sv.yaw;
+        vehicles.push(sv);
+        soundCars.push(sv);
       }
     }
 
@@ -1159,6 +1497,144 @@
       }
     }
 
+    // === 4A. Uniformed Police Officer (Up to 3 per Police Car!) ===
+    var copShirtMat = new THREE.MeshStandardMaterial({ color: 0x162447, roughness: 0.78, metalness: 0.05 });
+    var copPantsMat = new THREE.MeshStandardMaterial({ color: 0x0f172a, roughness: 0.88 });
+    var copVestMat = new THREE.MeshStandardMaterial({ color: 0x111827, roughness: 0.68, metalness: 0.14 });
+    var copBeltMat = new THREE.MeshStandardMaterial({ color: 0x0a0a0c, roughness: 0.55, metalness: 0.25 });
+    var copCapMat = new THREE.MeshStandardMaterial({ color: 0x0f1f40, roughness: 0.72 });
+    var copBadgeMat = new THREE.MeshStandardMaterial({ color: 0xfbbf24, roughness: 0.28, metalness: 0.85 });
+    var copWhiteMat = new THREE.MeshBasicMaterial({ color: 0xf1f5f9 });
+    var copGunMat = new THREE.MeshStandardMaterial({ color: 0x1f242c, roughness: 0.35, metalness: 0.82 });
+
+    function makePoliceOfficer(car, slotIdx, x, z) {
+      var g = new THREE.Group();
+      addAo(g, 0.92, 0.92);
+      var rig = new THREE.Group();
+      g.add(rig);
+
+      var skinHex = pick(skinPalette);
+      var skin = new THREE.MeshStandardMaterial({ color: skinHex, roughness: 0.64 });
+
+      // Legs & boots
+      var legs = [];
+      for (var side = -1; side <= 1; side += 2) {
+        var lp = new THREE.Group();
+        lp.position.set(side * 0.105, 0.90, 0);
+        var lm = new THREE.Mesh(new THREE.BoxGeometry(0.125, 0.76, 0.135), copPantsMat);
+        lm.position.y = -0.38; lm.castShadow = true; lp.add(lm);
+        var boot = new THREE.Mesh(new THREE.BoxGeometry(0.132, 0.12, 0.20), copBeltMat);
+        boot.position.set(0, -0.82, -0.03); boot.castShadow = true; lp.add(boot);
+        rig.add(lp);
+        legs.push(lp);
+      }
+
+      // Navy shirt torso + tactical bulletproof vest + gold badge + POLÍCIA stripe
+      var chest = new THREE.Mesh(new THREE.BoxGeometry(0.38, 0.50, 0.23), copShirtMat);
+      chest.position.y = 1.16; chest.castShadow = true; rig.add(chest);
+      var vest = new THREE.Mesh(new THREE.BoxGeometry(0.41, 0.40, 0.27), copVestMat);
+      vest.position.y = 1.16; vest.castShadow = true; rig.add(vest);
+      var belt = new THREE.Mesh(new THREE.BoxGeometry(0.40, 0.065, 0.25), copBeltMat);
+      belt.position.y = 0.91; rig.add(belt);
+      var buckle = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.055, 0.03), copBadgeMat);
+      buckle.position.set(0, 0.91, -0.13); rig.add(buckle);
+      var badge = new THREE.Mesh(new THREE.BoxGeometry(0.075, 0.075, 0.025), copBadgeMat);
+      badge.position.set(0.10, 1.24, -0.145); rig.add(badge);
+      var chestStripe = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.048, 0.015), copWhiteMat);
+      chestStripe.position.set(0, 1.13, -0.142); rig.add(chestStripe);
+      var backStripe = new THREE.Mesh(new THREE.BoxGeometry(0.30, 0.058, 0.015), copWhiteMat);
+      backStripe.position.set(0, 1.20, 0.142); rig.add(backStripe);
+
+      // Head + police peaked cap (quepe policial) with gold emblem
+      var head = new THREE.Mesh(new THREE.SphereGeometry(0.132, 10, 8), skin);
+      head.position.y = 1.56; head.castShadow = true; rig.add(head);
+      var capCrown = new THREE.Mesh(new THREE.CylinderGeometry(0.152, 0.134, 0.095, 10), copCapMat);
+      capCrown.position.y = 1.66; rig.add(capCrown);
+      var capBand = new THREE.Mesh(new THREE.CylinderGeometry(0.138, 0.138, 0.032, 10), copBeltMat);
+      capBand.position.y = 1.62; rig.add(capBand);
+      var capBrim = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.022, 0.12), copBeltMat);
+      capBrim.position.set(0, 1.61, -0.14); capBrim.rotation.x = 0.15; rig.add(capBrim);
+      var capEmblem = new THREE.Mesh(new THREE.BoxGeometry(0.045, 0.045, 0.02), copBadgeMat);
+      capEmblem.position.set(0, 1.67, -0.145); rig.add(capEmblem);
+
+      // Arms + right-hand service handgun
+      var arms = [];
+      for (var s2 = -1; s2 <= 1; s2 += 2) {
+        var ap = new THREE.Group();
+        ap.position.set(s2 * 0.245, 1.36, 0);
+        var am = new THREE.Mesh(new THREE.BoxGeometry(0.105, 0.46, 0.105), copShirtMat);
+        am.position.y = -0.21; ap.add(am);
+        var hand = new THREE.Mesh(new THREE.BoxGeometry(0.082, 0.082, 0.082), skin);
+        hand.position.y = -0.45; ap.add(hand);
+        rig.add(ap);
+        arms.push(ap);
+      }
+      var gun = new THREE.Group();
+      var gSlide = new THREE.Mesh(new THREE.BoxGeometry(0.048, 0.06, 0.24), copGunMat);
+      gSlide.position.set(0, 0.02, -0.10); gun.add(gSlide);
+      var gGrip = new THREE.Mesh(new THREE.BoxGeometry(0.042, 0.11, 0.055), copBeltMat);
+      gGrip.position.set(0, -0.05, 0); gun.add(gGrip);
+      gun.position.set(0, -0.44, -0.05);
+      gun.rotation.x = -Math.PI / 2;
+      arms[1].add(gun);
+
+      g.position.set(x, 0, z);
+      root.add(g);
+
+      return {
+        g: g, rig: rig, arms: arms, legs: legs, gun: gun,
+        car: car,
+        slotIdx: slotIdx,
+        x: x, z: z, yaw: 0,
+        hp: 100,
+        alive: true,
+        fallen: false,
+        fallTimer: 0,
+        fallAngle: 0,
+        vx: 0, vz: 0,
+        phase: Math.random() * 6.28,
+        shootCd: 0.75 + slotIdx * 0.48 + Math.random() * 0.45,
+        strafeDir: slotIdx % 2 === 0 ? 1 : -1,
+        strafeTimer: 1.5 + Math.random() * 2.0,
+        aiming: false,
+        recoilT: 0,
+      };
+    }
+
+    function deployOfficersFromCar(car, world, fx, sound) {
+      if (!car || car.officersOut || !car.isPolice) return;
+      car.officersOut = true;
+      var maxOps = 3; // Up to 3 uniformed police officers per patrol vehicle!
+      var offsets = [
+        { lx: -1.42, lz: -0.35 }, // Driver door (left front)
+        { lx:  1.42, lz: -0.35 }, // Passenger door (right front)
+        { lx: -1.42, lz:  0.85 }, // Rear left door
+      ];
+      var cY = Math.cos(car.yaw), sY = Math.sin(car.yaw);
+      if (sound && sound.playDoor) sound.playDoor(true);
+      for (var i = 0; i < maxOps; i++) {
+        var ox = car.x + offsets[i].lx * cY + offsets[i].lz * sY;
+        var oz = car.z - offsets[i].lx * sY + offsets[i].lz * cY;
+        var col = world.collide(ox, oz, 0.35);
+        var cop = makePoliceOfficer(car, i, col.x, col.z);
+        policeOfficers.push(cop);
+        if (fx) fx.emitDustBurst(col.x, world.groundY(col.x, col.z) + 0.15, col.z, 3);
+      }
+      if (car.deployedOfficers == null) car.deployedOfficers = 0;
+      car.deployedOfficers = maxOps;
+    }
+
+    function resetPolice() {
+      for (var i = 0; i < policeOfficers.length; i++) {
+        root.remove(policeOfficers[i].g);
+      }
+      policeOfficers.length = 0;
+      for (var j = 0; j < vehicles.length; j++) {
+        vehicles[j].officersOut = false;
+        vehicles[j].deployedOfficers = 0;
+      }
+    }
+
     function addCrime(lvl) {
       wantedLevel = Math.min(3, Math.max(wantedLevel, wantedLevel + (lvl || 1)));
       wantedCoolTimer = 14.0;
@@ -1254,6 +1730,251 @@
     spawnPeds();
     spawnBeachCrowd();
 
+    // === 4B. Living Bus Stop Crowd & Residential Car Routine System ===
+    var cashiers = [];
+    var shoppers = [];
+    var shopInited = false;
+    var busStopNpcs = {}; // stopId -> [{ npc, state: 'wait'|'board'|'away'|'exit', homeX, homeZ, timer }]
+    var busStopInited = false;
+    var BEACH_PARKING_SPOTS = [
+      { curbX: 84, curbZ: 66 + 5.2, laneZ: 66 + 3.4, dir: 1, sandX: 112, sandZ: 74 },
+      { curbX: -50, curbZ: 66 + 5.2, laneZ: 66 + 3.4, dir: 1, sandX: -50, sandZ: 106 },
+      { curbX: 28, curbZ: 66 + 5.2, laneZ: 66 + 3.4, dir: 1, sandX: 28, sandZ: 106 },
+      { curbX: 18, curbZ: -62 - 5.2, laneZ: -62 - 3.4, dir: -1, sandX: 18, sandZ: -104 },
+    ];
+
+    function initShopCrowd(world) {
+      if (shopInited || !world || !world.getConvenienceStore) return;
+      var conv = world.getConvenienceStore();
+      if (!conv) return;
+      shopInited = true;
+
+      // Uniformed Cashier inside Posto Sol Conveniência + Mercado + Roupas + Armas + Banco
+      var cashierDefs = [
+        { kind: 'conveniencia', x: conv.cashierX, z: conv.cashierZ, yaw: 0, shirt: 0x84cc16 },
+        { kind: 'mercado',      x: 3.8,  z: 19.6, yaw: Math.PI, shirt: 0x16a34a },
+        { kind: 'roupas',       x: 27.2, z: 19.8, yaw: Math.PI, shirt: 0xdb2777 },
+        { kind: 'armas',        x: 13.35, z: -13.2, yaw: 0, shirt: 0x991b1b },
+        { kind: 'banco',        x: 18.2, z: 20.6, yaw: Math.PI, shirt: 0x0284c7 },
+      ];
+      for (var ci = 0; ci < cashierDefs.length; ci++) {
+        var cd = cashierDefs[ci];
+        var cb = makePedestrian(false);
+        cb.g.position.set(cd.x, 0.22, cd.z);
+        cb.g.rotation.y = cd.yaw;
+        cashiers.push({
+          kind: cd.kind, g: cb.g, rig: cb.rig, arms: cb.arms, legs: cb.legs,
+          x: cd.x, z: cd.z, yaw: cd.yaw, waveT: 0, phase: Math.random() * 6,
+        });
+      }
+
+      // 4 Living Shoppers rotating between Posto Conveniência (Monster cooler -> Checkout!), Mercado & Roupas!
+      var shopWaypoints = [
+        [
+          { x: conv.doorX, z: conv.doorZ + 1.8 },
+          { x: conv.doorX, z: conv.doorZ - 0.6 },
+          { x: conv.coolerX, z: conv.coolerZ, wait: 3.5 },
+          { x: conv.counterX, z: conv.counterZ, wait: 4.0, payKind: 'conveniencia' },
+          { x: conv.doorX, z: conv.doorZ - 0.6 },
+          { x: conv.doorX, z: conv.doorZ + 2.4 },
+          { x: 6.2, z: 13.0 },
+          { x: 6.2, z: 18.2, wait: 3.8, payKind: 'mercado' },
+          { x: 6.2, z: 12.2 },
+        ],
+        [
+          { x: 6.2, z: 13.0 },
+          { x: 6.2, z: 18.6, wait: 3.6, payKind: 'mercado' },
+          { x: 6.2, z: 12.8 },
+          { x: conv.doorX, z: conv.doorZ + 2.2 },
+          { x: conv.coolerX + 0.8, z: conv.coolerZ, wait: 3.2 },
+          { x: conv.counterX - 0.4, z: conv.counterZ, wait: 3.8, payKind: 'conveniencia' },
+          { x: conv.doorX, z: conv.doorZ + 2.2 },
+        ],
+        [
+          { x: 29.2, z: 13.0 },
+          { x: 29.2, z: 18.8, wait: 4.0, payKind: 'roupas' },
+          { x: 29.2, z: 12.5 },
+          { x: 18.2, z: 13.0 },
+          { x: 18.2, z: 18.8, wait: 3.5, payKind: 'banco' },
+          { x: 18.2, z: 12.5 },
+        ],
+        [
+          { x: conv.doorX, z: conv.doorZ + 2.5 },
+          { x: conv.coolerX - 0.5, z: conv.coolerZ + 0.6, wait: 3.0 },
+          { x: conv.counterX, z: conv.counterZ + 0.2, wait: 3.6, payKind: 'conveniencia' },
+          { x: conv.doorX, z: conv.doorZ + 2.5 },
+          { x: 22.0, z: 12.0 },
+        ],
+      ];
+      for (var si = 0; si < shopWaypoints.length; si++) {
+        var sb = makePedestrian(false);
+        var p0 = shopWaypoints[si][0];
+        sb.g.position.set(p0.x, 0.14, p0.z);
+        shoppers.push({
+          g: sb.g, rig: sb.rig, arms: sb.arms, legs: sb.legs,
+          x: p0.x, z: p0.z, yaw: 0, phase: Math.random() * 6,
+          route: shopWaypoints[si], wpIdx: 0, waitT: 0,
+        });
+      }
+    }
+
+    function triggerCashierWave(kind) {
+      for (var i = 0; i < cashiers.length; i++) {
+        if (cashiers[i].kind === kind) cashiers[i].waveT = 1.6;
+      }
+    }
+
+    function initBusStopNpcs(stops) {
+      if (busStopInited || !stops || !stops.length) return;
+      busStopInited = true;
+      for (var i = 0; i < stops.length; i++) {
+        var bs = stops[i];
+        var arr = [];
+        for (var k = 0; k < 2; k++) {
+          var built = makePedestrian(false);
+          var hx = bs.x + (k === 0 ? -1.1 : 1.0);
+          var hz = bs.z + (bs.dir > 0 ? -0.35 : 0.35);
+          built.g.position.set(hx, 0.14, hz);
+          built.g.rotation.y = bs.dir > 0 ? Math.PI : 0;
+          arr.push({
+            g: built.g, rig: built.rig, arms: built.arms, legs: built.legs,
+            x: hx, z: hz, homeX: hx, homeZ: hz,
+            yaw: bs.dir > 0 ? Math.PI : 0,
+            state: 'wait', timer: 0, phase: Math.random() * 6,
+            isAlight: k === 1,
+          });
+        }
+        busStopNpcs[bs.id] = arr;
+      }
+    }
+
+    function walkActorToward(a, tx, tz, sp, dt, world) {
+      var dx = tx - a.x, dz = tz - a.z;
+      var d = Math.hypot(dx, dz);
+      if (d <= 0.25) {
+        a.legs[0].rotation.x *= 0.8; a.legs[1].rotation.x *= 0.8;
+        a.arms[0].rotation.x *= 0.8; a.arms[1].rotation.x *= 0.8;
+        return true;
+      }
+      var step = Math.min(d, sp * dt);
+      a.x += (dx / d) * step;
+      a.z += (dz / d) * step;
+      a.yaw = Math.atan2(-dx, -dz);
+      a.phase += dt * 5.2;
+      var sw = Math.sin(a.phase) * 0.42;
+      a.legs[0].rotation.x = sw; a.legs[1].rotation.x = -sw;
+      a.arms[0].rotation.x = -sw * 0.7; a.arms[1].rotation.x = sw * 0.7;
+      a.g.position.set(a.x, world.groundY(a.x, a.z), a.z);
+      a.g.rotation.y = a.yaw;
+      return false;
+    }
+
+    function initHomeRoutines(homes) {
+      if (!homes || !homes.length) return;
+      var usedIds = {};
+      for (var i = 0; i < vehicles.length; i++) {
+        var v = vehicles[i];
+        if (v.routine || typeof v.routineIdx !== 'number' || v.playerDriven) continue;
+        // Pick a unique real house near a horizontal street (gate facing avenue or side road)
+        var picked = null;
+        for (var h = 0; h < homes.length; h++) {
+          var cand = homes[(h + v.routineIdx * 2) % homes.length];
+          if (!cand || usedIds[cand.id]) continue;
+          if (cand.x < -70 || cand.x > 88 || cand.z < -76 || cand.z > 82) continue;
+          picked = cand;
+          break;
+        }
+        if (!picked) continue;
+        usedIds[picked.id] = true;
+
+        // Compute nearest horizontal avenue & clean garage/driveway curbside spot right outside the house gate!
+        var laneRz = 2 + 32 * Math.round((picked.gateZ - 2) / 32);
+        laneRz = Math.max(-62, Math.min(66, laneRz));
+        var onSouthSide = picked.gateZ >= laneRz;
+        var homeDir = onSouthSide ? 1 : -1;
+        var homeLaneZ = laneRz + (homeDir > 0 ? 3.4 : -3.4);
+        var homeParkZ = laneRz + (homeDir > 0 ? 5.2 : -5.2);
+        var homeParkX = Math.max(-72, Math.min(88, picked.gateX));
+        var beach = BEACH_PARKING_SPOTS[v.routineIdx % BEACH_PARKING_SPOTS.length];
+
+        var drvBuilt = makePedestrian(false);
+        drvBuilt.g.visible = false;
+        var driverNpc = {
+          g: drvBuilt.g, rig: drvBuilt.rig, arms: drvBuilt.arms, legs: drvBuilt.legs,
+          x: homeParkX, z: picked.gateZ, yaw: 0, phase: 0,
+        };
+
+        v.routine = {
+          home: picked,
+          homeX: homeParkX, homeZ: homeParkZ, homeLaneZ: homeLaneZ, homeDir: homeDir,
+          beach: beach,
+          state: 'parked_home',
+          timer: 4.5 + v.routineIdx * 6.0, // stagger departures naturally!
+          npc: driverNpc,
+        };
+        // Park car neatly outside its house garage/driveway right away!
+        v.x = homeParkX;
+        v.z = homeParkZ;
+        v.axis = 'x';
+        v.dir = homeDir;
+        v.yaw = homeDir > 0 ? -Math.PI / 2 : Math.PI / 2;
+        v.curSpeed = 0;
+        v.parked = true;
+        v.g.position.set(v.x, 0, v.z);
+        v.g.rotation.y = v.yaw;
+      }
+    }
+
+    function steerVehicleSmooth(v, tx, tz, maxSp, dt) {
+      var dx = tx - v.x, dz = tz - v.z;
+      var dist = Math.hypot(dx, dz);
+      if (dist < 0.1) return dist;
+      var wantYaw = Math.atan2(-dx, -dz);
+      var diff = ((wantYaw - v.yaw + Math.PI) % (Math.PI * 2)) - Math.PI;
+      if (diff < -Math.PI) diff += Math.PI * 2;
+      v.yaw += diff * Math.min(1, dt * 3.8);
+      var speedScale = Math.max(0.28, 1 - Math.abs(diff) * 0.6);
+      v.curSpeed += (maxSp * speedScale - v.curSpeed) * Math.min(1, dt * 3.0);
+      v.x -= Math.sin(v.yaw) * v.curSpeed * dt;
+      v.z -= Math.cos(v.yaw) * v.curSpeed * dt;
+      v.wheelAng -= (v.curSpeed / 0.30) * dt;
+      for (var wi = 0; wi < v.wheels.length; wi++) v.wheels[wi].rotation.x = v.wheelAng;
+      return dist;
+    }
+
+    function computeForwardClearance(v, selfIdx, playerPos, mechState) {
+      var fx = -Math.sin(v.yaw), fz = -Math.cos(v.yaw);
+      var bestGap = 999;
+      // Player car
+      var dxU = playerPos.x - v.x, dzU = playerPos.z - v.z;
+      var fwdU = dxU * fx + dzU * fz;
+      var latU = Math.abs(dxU * fz - dzU * fx);
+      if (fwdU > 0 && latU < 2.5 && fwdU < bestGap) bestGap = fwdU;
+      // Player on foot
+      if (mechState && mechState.visible) {
+        var dxM = mechState.x - v.x, dzM = mechState.z - v.z;
+        var fwdM = dxM * fx + dzM * fz;
+        var latM = Math.abs(dxM * fz - dzM * fx);
+        if (fwdM > 0 && latM < 2.2 && fwdM < bestGap) bestGap = fwdM;
+      }
+      // Every other vehicle (proactive look-ahead using true OBB half-lengths prevents pile-ups!)
+      var vExt = vehExtents(v.model || v.kind);
+      for (var j = 0; j < vehicles.length; j++) {
+        if (j === selfIdx) continue;
+        var o = vehicles[j];
+        var oExt = vehExtents(o.model || o.kind);
+        var dxO = o.x - v.x, dzO = o.z - v.z;
+        var fwdO = dxO * fx + dzO * fz;
+        var latO = Math.abs(dxO * fz - dzO * fx);
+        var minLat = vExt.hw + oExt.hw + 0.95;
+        if (fwdO > -0.5 && latO < minLat) {
+          var gap = fwdO - (vExt.hl + oExt.hl + 0.65);
+          if (gap < bestGap) bestGap = Math.max(0, gap);
+        }
+      }
+      return bestGap;
+    }
+
     function knockDownPed(pd, pushX, pushZ, fx, sound) {
       if (pd.fallen) return;
       pd.fallen = true;
@@ -1287,7 +2008,47 @@
 
     function update(dt, focusX, focusZ, focusYaw, focusSpeed, playerPos, mechState, world, fx, sound) {
       if (world && world.getGasStations) syncAttendants(world.getGasStations());
-      if (world && world.getHomes) syncFamilies(world.getHomes(), focusX, focusZ);
+      if (world && world.getHomes) {
+        var curHomes = world.getHomes();
+        syncFamilies(curHomes, focusX, focusZ);
+        initHomeRoutines(curHomes);
+      }
+      var curBusStops = (world && world.getBusStops) ? world.getBusStops() : [];
+      if (curBusStops.length) initBusStopNpcs(curBusStops);
+      initShopCrowd(world);
+
+      // Update Cashiers inside Conveniência & Shops (subtle idle + wave on purchase!)
+      for (var cIdx = 0; cIdx < cashiers.length; cIdx++) {
+        var csh = cashiers[cIdx];
+        csh.phase += dt * 1.6;
+        if (csh.waveT > 0) {
+          csh.waveT = Math.max(0, csh.waveT - dt);
+          csh.arms[1].rotation.x = 1.15 + Math.sin(csh.phase * 7) * 0.25;
+        } else {
+          csh.arms[1].rotation.x *= 0.85;
+          csh.arms[0].rotation.x = Math.sin(csh.phase) * 0.04;
+        }
+      }
+
+      // Update Shoppers (enter Conveniência, browse Monster cooler, pay cashier, visit Mercado/Roupas!)
+      for (var shIdx = 0; shIdx < shoppers.length; shIdx++) {
+        var shp = shoppers[shIdx];
+        var wp = shp.route[shp.wpIdx];
+        if (shp.waitT > 0) {
+          shp.waitT -= dt;
+          shp.legs[0].rotation.x *= 0.82; shp.legs[1].rotation.x *= 0.82;
+          shp.arms[0].rotation.x *= 0.82;
+          shp.arms[1].rotation.x = wp.payKind ? (0.8 + Math.sin(sirenPhase * 0.4) * 0.15) : (shp.arms[1].rotation.x * 0.82);
+          if (shp.waitT <= 0) shp.wpIdx = (shp.wpIdx + 1) % shp.route.length;
+        } else if (walkActorToward(shp, wp.x, wp.z, 1.38, dt, world)) {
+          if (wp.wait) {
+            shp.waitT = wp.wait;
+            if (wp.payKind) triggerCashierWave(wp.payKind);
+          } else {
+            shp.wpIdx = (shp.wpIdx + 1) % shp.route.length;
+          }
+        }
+      }
       var hour = (world && world.getTimeHours) ? world.getTimeHours() : 9.0;
       sirenPhase += dt * 11.0;
       if (policeCatchCd > 0) policeCatchCd -= dt;
@@ -1312,7 +2073,20 @@
             a.legs[0].rotation.x = swA; a.legs[1].rotation.x = -swA;
             a.arms[0].rotation.x = -swA * 0.7; a.arms[1].rotation.x = a.mode === 'toTarget' ? 0.55 : swA * 0.7;
           } else {
-            if (a.mode === 'toTarget') {
+            if (a.fallen) {
+          a.fallTimer -= dt;
+          a.fallAngle = (a.fallAngle || 0) + (1.48 - (a.fallAngle || 0)) * Math.min(1, dt * 10);
+          a.rig.rotation.x = -a.fallAngle;
+          a.rig.position.y = a.fallAngle * 0.14;
+          if (a.fallTimer <= 0) {
+            a.fallen = false;
+            a.fallAngle = 0;
+            a.rig.rotation.x = 0;
+            a.rig.position.y = 0;
+          }
+          continue;
+        }
+                if (a.mode === 'toTarget') {
               a.mode = 'working';
               a.yaw = Math.atan2(-(a.lookX - a.x), -(a.lookZ - a.z));
             } else {
@@ -1381,15 +2155,28 @@
         }
 
         // Active Police Pursuit AI when wantedLevel > 0!
-        if (v.isPolice && wantedLevel > 0 && !v.fallen) {
+        if (v.isPolice && wantedLevel > 0 && !v.fallen && !playerIsDead) {
           var pdx = playerPos.x - v.x, pdz = playerPos.z - v.z;
           var pdist = Math.hypot(pdx, pdz) || 1;
+          // If player escaped far away and this car had officers out, recall them first
+          if (v.officersOut && pdist > 48) {
+            for (var rc = policeOfficers.length - 1; rc >= 0; rc--) {
+              if (policeOfficers[rc].car === v) {
+                root.remove(policeOfficers[rc].g);
+                policeOfficers.splice(rc, 1);
+              }
+            }
+            v.officersOut = false;
+          }
+          var stopDist = v.officersOut ? 14.0 : 12.5;
           var wantYaw = Math.atan2(-pdx, -pdz);
           var yDiff = ((wantYaw - v.yaw + Math.PI) % (Math.PI * 2)) - Math.PI;
           if (yDiff < -Math.PI) yDiff += Math.PI * 2;
-          v.yaw += yDiff * Math.min(1, dt * 3.4);
-          var chaseSp = pdist > 14 ? (11.5 + wantedLevel * 1.4) : pdist > 5.0 ? 7.8 : 0;
-          v.curSpeed += (chaseSp - v.curSpeed) * Math.min(1, dt * 3.2);
+          if (pdist > stopDist) {
+            v.yaw += yDiff * Math.min(1, dt * 3.2);
+          }
+          var chaseSp = pdist > 22 ? (11.5 + wantedLevel * 1.4) : pdist > stopDist ? 8.2 : 0;
+          v.curSpeed += (chaseSp - v.curSpeed) * Math.min(1, dt * (chaseSp === 0 ? 5.2 : 3.2));
           var pnx = v.x - Math.sin(v.yaw) * v.curSpeed * dt;
           var pnz = v.z - Math.cos(v.yaw) * v.curSpeed * dt;
           var pcol = world.collide(pnx, pnz, 1.05);
@@ -1398,76 +2185,233 @@
           for (var pw = 0; pw < v.wheels.length; pw++) v.wheels[pw].rotation.x = v.wheelAng;
           v.g.position.set(v.x, world.groundY(v.x, v.z), v.z);
           v.g.rotation.y = v.yaw;
-          // Catch player if stopped right beside patrol car!
-          if (pdist < 5.0 && Math.abs(focusSpeed || 0) < 4.5 && policeCatchCd <= 0) {
-            policeCatchCd = 4.0;
-            wantedLevel = 0;
-            wantedCoolTimer = 0;
-            if (onPoliceCatch) onPoliceCatch(40);
+          // Dismount up to 3 uniformed police officers when close enough!
+          if (!v.officersOut && pdist < 17.5 && Math.abs(v.curSpeed) < 3.6) {
+            deployOfficersFromCar(v, world, fx, sound);
           }
           continue;
         }
-
-        // Generous recycle radius beyond sunset fog so vehicles glide out of haze instead of popping!
-        if (!v.parked && !v.fallen && (Math.abs(v.x - focusX) > 122 || Math.abs(v.z - focusZ) > 122)) {
-          placeOnLane(v, focusX, focusZ, focusYaw, focusSpeed, false);
-        }
-        if (v.parked && (Math.abs(v.x - focusX) > 145 || Math.abs(v.z - focusZ) > 145)) {
+        // Only recycle ambient non-routine vehicles far outside fog (>165m); routine cars & buses NEVER pop-in!
+        if (!v.routine && !v.busRoute && !v.hasSoundSystem && !v.fallen && !v.parked &&
+            (Math.abs(v.x - focusX) > 165 || Math.abs(v.z - focusZ) > 165)) {
           placeOnLane(v, focusX, focusZ, focusYaw, focusSpeed, false);
         }
 
-        if (!v.parked && !v.fallen) {
-          var blocked = false;
-          var fxv = v.axis === 'x' ? v.dir : 0;
-          var fzv = v.axis === 'z' ? v.dir : 0;
-          var dxU = playerPos.x - v.x, dzU = playerPos.z - v.z;
-          var fwdU = dxU * fxv + dzU * fzv;
-          var latU = Math.abs(dxU * fzv - dzU * fxv);
-          if (fwdU > 0 && fwdU < (v.kind === 'car' ? 9.5 : 6.0) && latU < 2.6) blocked = true;
+        // === A. Residential Car Routine: Home Garage -> Street -> Beach Curb -> NPC to Sand -> Return Home ===
+        if (v.routine && !v.fallen && !v.playerDriven) {
+          var rt = v.routine;
+          var dNpc = rt.npc;
+          var rGap = computeForwardClearance(v, i, playerPos, mechState);
+          var rSpCap = rGap < 6.5 ? 0 : (rGap < 15.0 ? v.baseSpeed * ((rGap - 6.5) / 8.5) : v.baseSpeed);
 
-          if (!blocked && mechState.visible) {
-            var dxM = mechState.x - v.x, dzM = mechState.z - v.z;
-            var fwdM = dxM * fxv + dzM * fzv;
-            var latM = Math.abs(dxM * fzv - dzM * fxv);
-            if (fwdM > 0 && fwdM < 7.0 && latM < 2.2) blocked = true;
+          if (rt.state === 'parked_home') {
+            v.parked = true;
+            v.curSpeed = 0;
+            dNpc.g.visible = false;
+            rt.timer -= dt;
+            if (rt.timer <= 0) {
+              rt.state = 'drive_to_beach';
+              rt.step = 'leave_home_lane';
+              v.parked = false;
+              v.hasDriver = true;
+            }
+          } else if (rt.state === 'drive_to_beach') {
+            v.parked = false;
+            var bc = rt.beach;
+            if (rt.step === 'leave_home_lane') {
+              var outX = rt.homeX + rt.homeDir * 10;
+              var d1 = steerVehicleSmooth(v, outX, rt.homeLaneZ, Math.min(rSpCap, 5.2), dt);
+              if (d1 < 2.2) rt.step = Math.abs(rt.homeLaneZ - bc.laneZ) < 6 ? 'approach_beach' : 'to_cross_ave';
+            } else if (rt.step === 'to_cross_ave') {
+              // Drive smoothly along current street to x = 42 (central avenue) toward beach street
+              var crossX = 42 + (bc.laneZ > rt.homeLaneZ ? -3.4 : 3.4);
+              var d2 = steerVehicleSmooth(v, crossX, rt.homeLaneZ, rSpCap, dt);
+              if (d2 < 3.0) rt.step = 'down_cross_ave';
+            } else if (rt.step === 'down_cross_ave') {
+              var crossX2 = 42 + (bc.laneZ > rt.homeLaneZ ? -3.4 : 3.4);
+              var d3 = steerVehicleSmooth(v, crossX2, bc.laneZ, rSpCap, dt);
+              if (d3 < 3.0) rt.step = 'approach_beach';
+            } else if (rt.step === 'approach_beach') {
+              var d4 = steerVehicleSmooth(v, bc.curbX, bc.curbZ, Math.min(rSpCap, 4.8), dt);
+              if (d4 < 1.8) {
+                rt.state = 'beach_exit';
+                v.parked = true;
+                v.curSpeed = 0;
+                dNpc.x = v.x;
+                dNpc.z = v.z + (bc.curbZ > 0 ? 1.55 : -1.55);
+                dNpc.g.position.set(dNpc.x, world.groundY(dNpc.x, dNpc.z), dNpc.z);
+                dNpc.g.visible = true;
+              }
+            }
+          } else if (rt.state === 'beach_exit') {
+            v.parked = true; v.curSpeed = 0;
+            if (walkActorToward(dNpc, rt.beach.sandX, rt.beach.sandZ, 1.55, dt, world)) {
+              rt.state = 'beach_chill';
+              rt.timer = 16 + Math.random() * 9;
+            }
+          } else if (rt.state === 'beach_chill') {
+            v.parked = true; v.curSpeed = 0;
+            rt.timer -= dt;
+            var wanderX = rt.beach.sandX + Math.sin(sirenPhase * 0.08 + i) * 3.2;
+            var wanderZ = rt.beach.sandZ + Math.cos(sirenPhase * 0.06 + i) * 1.8;
+            walkActorToward(dNpc, wanderX, wanderZ, 0.72, dt, world);
+            if (rt.timer <= 0) rt.state = 'beach_return';
+          } else if (rt.state === 'beach_return') {
+            v.parked = true; v.curSpeed = 0;
+            var doorZ = v.z + (rt.beach.curbZ > 0 ? 1.55 : -1.55);
+            if (walkActorToward(dNpc, v.x, doorZ, 1.55, dt, world)) {
+              dNpc.g.visible = false;
+              rt.state = 'drive_to_home';
+              rt.step = 'leave_beach';
+              v.parked = false;
+            }
+          } else if (rt.state === 'drive_to_home') {
+            v.parked = false;
+            var bc2 = rt.beach;
+            if (rt.step === 'leave_beach') {
+              var dB1 = steerVehicleSmooth(v, bc2.curbX + bc2.dir * 8, bc2.laneZ, Math.min(rSpCap, 5.2), dt);
+              if (dB1 < 2.2) rt.step = Math.abs(rt.homeLaneZ - bc2.laneZ) < 6 ? 'approach_home' : 'to_home_cross';
+            } else if (rt.step === 'to_home_cross') {
+              var cxH = -22 + (rt.homeLaneZ > bc2.laneZ ? -3.4 : 3.4);
+              var dB2 = steerVehicleSmooth(v, cxH, bc2.laneZ, rSpCap, dt);
+              if (dB2 < 3.0) rt.step = 'up_home_cross';
+            } else if (rt.step === 'up_home_cross') {
+              var cxH2 = -22 + (rt.homeLaneZ > bc2.laneZ ? -3.4 : 3.4);
+              var dB3 = steerVehicleSmooth(v, cxH2, rt.homeLaneZ, rSpCap, dt);
+              if (dB3 < 3.0) rt.step = 'approach_home';
+            } else if (rt.step === 'approach_home') {
+              var dB4 = steerVehicleSmooth(v, rt.homeX, rt.homeZ, Math.min(rSpCap, 4.8), dt);
+              if (dB4 < 1.8) {
+                rt.state = 'parked_home';
+                rt.timer = 14 + Math.random() * 10;
+                v.parked = true;
+                v.curSpeed = 0;
+                v.yaw = rt.homeDir > 0 ? -Math.PI / 2 : Math.PI / 2;
+              }
+            }
           }
+          v.g.position.set(v.x, world.groundY(v.x, v.z), v.z);
+          v.g.rotation.y = v.yaw;
+          continue;
+        }
 
-          if (!blocked) {
-            for (var j = 0; j < vehicles.length; j++) {
-              if (i === j) continue;
-              var o = vehicles[j];
-              var dxO = o.x - v.x, dzO = o.z - v.z;
-              var fwdO = dxO * fxv + dzO * fzv;
-              var latO = Math.abs(dxO * fzv - dzO * fxv);
-              if (fwdO > 0 && fwdO < 8.5 && latO < 2.0) { blocked = true; break; }
+        // === B. City Bus Stop Routine + Standard Calm Lane Driving ===
+        if (!v.parked && !v.fallen) {
+          var gapAhead = computeForwardClearance(v, i, playerPos, mechState);
+          var speedCap = gapAhead < 6.0 ? 0 : (gapAhead < 16.0 ? v.baseSpeed * ((gapAhead - 6.0) / 10.0) : v.baseSpeed);
+          var desiredZ = v.axis === 'x' ? v.z : null;
+
+          // Bus pulls up to real Pontos de Ônibus to drop off & board passengers!
+          if (v.busRoute && curBusStops.length) {
+            var br = v.busRoute;
+            if (br.state === 'cruise') {
+              for (var bsi = 0; bsi < curBusStops.length; bsi++) {
+                var stObj = curBusStops[bsi];
+                if (stObj.dir !== v.dir || stObj.id === br.lastStopId) continue;
+                var dAlong = (stObj.x - v.x) * v.dir;
+                if (dAlong > 0 && dAlong < 20.0 && Math.abs(v.z - stObj.laneZ) < 3.0) {
+                  br.state = 'stopping';
+                  br.stopObj = stObj;
+                  br.stopId = stObj.id;
+                  br.timer = 4.6;
+                  br.boarded = false;
+                  br.alighted = false;
+                  break;
+                }
+              }
+            }
+            if (br.state === 'stopping' && br.stopObj) {
+              var so = br.stopObj;
+              var remX = (so.x - v.x) * v.dir;
+              desiredZ = so.curbZ;
+              if (remX <= 0.6) {
+                speedCap = 0;
+                v.curSpeed = 0;
+                br.state = 'boarding';
+                br.timer = 4.6;
+                var bNpcs = busStopNpcs[so.id];
+                if (bNpcs && bNpcs[1]) {
+                  bNpcs[1].x = v.x + v.dir * 1.4;
+                  bNpcs[1].z = so.doorZ - (so.dir > 0 ? 1.2 : -1.2);
+                  bNpcs[1].g.visible = true;
+                  bNpcs[1].state = 'exit';
+                }
+              } else {
+                speedCap = Math.min(speedCap, Math.max(1.4, remX * 0.45));
+              }
+            } else if (br.state === 'boarding' && br.stopObj) {
+              var so2 = br.stopObj;
+              speedCap = 0;
+              v.curSpeed = 0;
+              br.timer -= dt;
+              var sn = busStopNpcs[so2.id];
+              if (sn) {
+                // Waiting NPC walks to bus door & boards!
+                if (sn[0] && sn[0].state !== 'away') {
+                  var doorX = v.x + v.dir * 1.8;
+                  var doorTargetZ = so2.doorZ - (so2.dir > 0 ? 1.15 : -1.15);
+                  if (walkActorToward(sn[0], doorX, doorTargetZ, 1.45, dt, world)) {
+                    sn[0].g.visible = false;
+                    sn[0].state = 'away';
+                    sn[0].timer = 6.0;
+                  }
+                }
+                // Exiting passenger steps off onto sidewalk!
+                if (sn[1] && sn[1].state === 'exit') {
+                  if (walkActorToward(sn[1], sn[1].homeX, sn[1].homeZ, 1.35, dt, world)) {
+                    sn[1].state = 'wait';
+                  }
+                }
+              }
+              if (br.timer <= 0) {
+                br.lastStopId = so2.id;
+                br.state = 'cruise';
+                br.stopObj = null;
+                br.stopId = null;
+              }
+            } else if (br.state === 'cruise') {
+              desiredZ = v.dir > 0 ? 5.4 : -1.4;
+              if (br.lastStopId) {
+                for (var bi2 = 0; bi2 < curBusStops.length; bi2++) {
+                  if (curBusStops[bi2].id === br.lastStopId && Math.abs(v.x - curBusStops[bi2].x) > 18) {
+                    br.lastStopId = null;
+                  }
+                }
+              }
             }
           }
 
-          var tgtSp = blocked ? 0 : v.baseSpeed;
-          v.curSpeed += (tgtSp - v.curSpeed) * Math.min(1, dt * (blocked ? 5.5 : 2.2));
+          var fxv = v.axis === 'x' ? v.dir : 0;
+          var fzv = v.axis === 'z' ? v.dir : 0;
+          v.curSpeed += (speedCap - v.curSpeed) * Math.min(1, dt * (speedCap < v.curSpeed ? 5.2 : 2.1));
           v.x += fxv * v.curSpeed * dt;
           v.z += fzv * v.curSpeed * dt;
+          if (v.axis === 'x' && desiredZ !== null && v.curSpeed > 0.25) {
+            v.z += (desiredZ - v.z) * Math.min(1, dt * 1.9);
+          }
+
           // Allow cruising straight over the Coastal Bridge (z ≈ 2); turn around cleanly at other shorelines!
           var onBridgeLane = v.axis === 'x' && Math.abs(v.z - 2) < 6.5;
           var hitEdge = false;
           if (!onBridgeLane) {
             if (v.axis === 'x') {
-              if (v.x < -82 && v.dir < 0) hitEdge = true;
-              else if (v.x > 102 && v.x < 170 && v.dir > 0) hitEdge = true;
+              if (v.x < -78 && v.dir < 0) hitEdge = true;
+              else if (v.x > 94 && v.x < 170 && v.dir > 0) hitEdge = true;
               else if (v.x < 238 && v.x >= 170 && v.dir < 0) hitEdge = true;
-              else if (v.x > 294 && v.dir > 0) hitEdge = true;
+              else if (v.x > 290 && v.dir > 0) hitEdge = true;
             } else {
-              if (v.z < -88 && v.dir < 0) hitEdge = true;
-              else if (v.z > 92 && v.dir > 0) hitEdge = true;
+              if (v.z < -82 && v.dir < 0) hitEdge = true;
+              else if (v.z > 86 && v.dir > 0) hitEdge = true;
             }
           } else {
-            if (v.x < -82 && v.dir < 0) hitEdge = true;
-            else if (v.x > 294 && v.dir > 0) hitEdge = true;
+            if (v.x < -78 && v.dir < 0) hitEdge = true;
+            else if (v.x > 290 && v.dir > 0) hitEdge = true;
           }
           if (hitEdge) {
             v.dir *= -1;
             v.yaw = v.axis === 'x' ? (v.dir > 0 ? -Math.PI / 2 : Math.PI / 2) : (v.dir > 0 ? Math.PI : 0);
             if (v.axis === 'x') v.z += (v.dir > 0 ? 6.8 : -6.8);
+            if (v.busRoute) { v.busRoute.lastStopId = null; v.busRoute.state = 'cruise'; }
           }
           v.wheelAng -= (v.curSpeed / 0.30) * dt;
 
@@ -1483,6 +2427,54 @@
 
         v.g.position.set(v.x, world.groundY(v.x, v.z), v.z);
         v.g.rotation.y = v.yaw;
+      }
+
+      // Solid multi-pass SAT-OBB separation solver so AI cars & buses NEVER pass through each other!
+      for (var spPass = 0; spPass < 2; spPass++) {
+        for (var ai1 = 0; ai1 < vehicles.length; ai1++) {
+          var va = vehicles[ai1];
+          if (va.fallen) continue;
+          var ea = vehExtents(va.model || va.kind);
+          for (var ai2 = ai1 + 1; ai2 < vehicles.length; ai2++) {
+            var vb = vehicles[ai2];
+            if (vb.fallen) continue;
+            if (va.playerDriven && vb.playerDriven) continue;
+            var eb = vehExtents(vb.model || vb.kind);
+            var mr = Math.hypot(ea.hw, ea.hl) + Math.hypot(eb.hw, eb.hl) + 0.25;
+            var sdx = va.x - vb.x, sdz = va.z - vb.z;
+            if (sdx * sdx + sdz * sdz > mr * mr) continue;
+            var satP = satOBB(va.x, va.z, va.yaw, ea.hw + 0.08, ea.hl + 0.08, vb.x, vb.z, vb.yaw, eb.hw + 0.08, eb.hl + 0.08);
+            if (!satP) continue;
+            var wA = (va.parked || va.playerDriven) ? 0 : ((vb.parked || vb.playerDriven) ? 1.0 : (va.model === 'bus' ? 0.25 : vb.model === 'bus' ? 0.75 : 0.5));
+            var wB = 1.0 - wA;
+            va.x += satP.nx * satP.pen * wA;
+            va.z += satP.nz * satP.pen * wA;
+            vb.x -= satP.nx * satP.pen * wB;
+            vb.z -= satP.nz * satP.pen * wB;
+            if (!va.playerDriven && !va.parked) va.curSpeed *= 0.65;
+            if (!vb.playerDriven && !vb.parked) vb.curSpeed *= 0.65;
+            if (!va.playerDriven) va.g.position.set(va.x, world.groundY(va.x, va.z), va.z);
+            if (!vb.playerDriven) vb.g.position.set(vb.x, world.groundY(vb.x, vb.z), vb.z);
+          }
+        }
+      }
+
+      // Replenish boarded bus stop commuters after a short pause so stops feel alive
+      var bsKeys = Object.keys(busStopNpcs);
+      for (var bk = 0; bk < bsKeys.length; bk++) {
+        var bArr = busStopNpcs[bsKeys[bk]];
+        for (var bm = 0; bm < bArr.length; bm++) {
+          var bnp = bArr[bm];
+          if (bnp.state === 'away') {
+            bnp.timer -= dt;
+            if (bnp.timer <= 0) {
+              bnp.x = bnp.homeX; bnp.z = bnp.homeZ;
+              bnp.g.position.set(bnp.x, 0.14, bnp.z);
+              bnp.g.visible = true;
+              bnp.state = 'wait';
+            }
+          }
+        }
       }
 
       // Cool down wanted level if player escapes far away from patrol cars
@@ -1556,9 +2548,11 @@
             rtx = hm.yardX + (pd.role === 'parentA' ? -0.9 : pd.role === 'parentB' ? 0.9 : 0);
             rtz = hm.yardZ + (pd.role === 'child' ? 0.9 : 0);
           } else {
-            // Night: resting quietly on the front porch
-            rtx = hm.porchX + (pd.role === 'parentA' ? -0.7 : pd.role === 'parentB' ? 0.7 : 0);
-            rtz = hm.porchZ + (pd.role === 'child' ? 0.6 : 0);
+            // Night: walk inside the house through the real swinging front door!
+            var inX = (hm.insideX !== undefined) ? hm.insideX : hm.porchX;
+            var inZ = (hm.insideZ !== undefined) ? hm.insideZ : hm.porchZ;
+            rtx = inX + (pd.role === 'parentA' ? -0.7 : pd.role === 'parentB' ? 0.7 : 0);
+            rtz = inZ + (pd.role === 'child' ? 0.5 : 0);
           }
           var fdx = rtx - pd.x, fdz = rtz - pd.z;
           var fd = Math.hypot(fdx, fdz);
@@ -1604,7 +2598,20 @@
       // Animate beach swimmers bobbing in waves, sunbathers & playing kids!
       for (var bi = 0; bi < beachNpcs.length; bi++) {
         var bn = beachNpcs[bi];
-        bn.phase += dt * (bn.role === 'kidPlay' ? 6.5 : bn.role === 'bikiniSwim' ? 3.0 : 1.3);
+        if (bn.fallen) {
+          bn.fallTimer -= dt;
+          bn.fallAngle = (bn.fallAngle || 0) + (1.48 - (bn.fallAngle || 0)) * Math.min(1, dt * 10);
+          bn.rig.rotation.x = -bn.fallAngle;
+          bn.rig.position.y = bn.fallAngle * 0.14;
+          if (bn.fallTimer <= 0) {
+            bn.fallen = false;
+            bn.fallAngle = 0;
+            bn.rig.rotation.x = bn.role === "bikiniSun" ? -Math.PI / 2 : 0;
+            bn.rig.position.y = bn.role === "bikiniSun" ? 0.16 : 0;
+          }
+          continue;
+        }
+                bn.phase += dt * (bn.role === 'kidPlay' ? 6.5 : bn.role === 'bikiniSwim' ? 3.0 : 1.3);
         if (bn.role === 'bikiniSwim') {
           var bob = Math.sin(bn.phase) * 0.14;
           bn.x = bn.homeX + Math.sin(bn.phase * 0.35) * 1.1;
@@ -1631,16 +2638,191 @@
         }
       }
 
-      // Emit dark damage smoke from ANY heavily damaged car (NPC or parked!)
+      // Update dismounted uniformed Police Officers (tactical movement, aiming, shooting & returning to car!)
+      for (var oi = policeOfficers.length - 1; oi >= 0; oi--) {
+        var cop = policeOfficers[oi];
+        if (cop.fallen) {
+          cop.fallTimer -= dt;
+          cop.x += cop.vx * dt;
+          cop.z += cop.vz * dt;
+          cop.vx *= Math.exp(-5.5 * dt);
+          cop.vz *= Math.exp(-5.5 * dt);
+          cop.fallAngle += (1.52 - cop.fallAngle) * Math.min(1, dt * 10);
+          cop.rig.rotation.x = -cop.fallAngle;
+          cop.rig.position.y = cop.fallAngle * 0.14;
+          cop.g.position.set(cop.x, world.groundY(cop.x, cop.z), cop.z);
+          cop.g.rotation.y = cop.yaw;
+          if (cop.fallTimer <= 0) {
+            root.remove(cop.g);
+            policeOfficers.splice(oi, 1);
+          }
+          continue;
+        }
+        if (cop.recoilT > 0) cop.recoilT = Math.max(0, cop.recoilT - dt);
+
+        if (wantedLevel > 0 && !playerIsDead) {
+          var cdx = playerPos.x - cop.x, cdz = playerPos.z - cop.z;
+          var cdist = Math.hypot(cdx, cdz) || 1;
+          var wantCopYaw = Math.atan2(-cdx, -cdz);
+          var cyd = ((wantCopYaw - cop.yaw + Math.PI) % (Math.PI * 2)) - Math.PI;
+          if (cyd < -Math.PI) cyd += Math.PI * 2;
+          cop.yaw += cyd * Math.min(1, dt * 8.5);
+
+          cop.strafeTimer -= dt;
+          if (cop.strafeTimer <= 0) {
+            cop.strafeTimer = 1.6 + Math.random() * 1.8;
+            cop.strafeDir *= -1;
+          }
+
+          var nxD = cdx / cdist, nzD = cdz / cdist;
+          var stX = -nzD * cop.strafeDir, stZ = nxD * cop.strafeDir;
+          var moveX = 0, moveZ = 0, moveSp = 0;
+          if (cdist > 13.5) {
+            moveX = nxD; moveZ = nzD; moveSp = 5.4;
+          } else if (cdist < 5.5) {
+            moveX = -nxD * 0.6 + stX * 0.7; moveZ = -nzD * 0.6 + stZ * 0.7; moveSp = 2.8;
+          } else {
+            moveX = stX; moveZ = stZ; moveSp = 2.0;
+          }
+          // Soft separation so the 3 officers spread nicely instead of stacking
+          for (var oj = 0; oj < policeOfficers.length; oj++) {
+            if (oi === oj || policeOfficers[oj].fallen) continue;
+            var sdx = cop.x - policeOfficers[oj].x, sdz = cop.z - policeOfficers[oj].z;
+            var sd = Math.hypot(sdx, sdz);
+            if (sd > 0.01 && sd < 2.2) {
+              moveX += (sdx / sd) * 1.4;
+              moveZ += (sdz / sd) * 1.4;
+            }
+          }
+          var mLen = Math.hypot(moveX, moveZ);
+          if (mLen > 0.05 && moveSp > 0.1) {
+            var cmx = cop.x + (moveX / mLen) * moveSp * dt;
+            var cmz = cop.z + (moveZ / mLen) * moveSp * dt;
+            var ccol = world.collide(cmx, cmz, 0.36);
+            cop.x = ccol.x; cop.z = ccol.z;
+            cop.phase += dt * (moveSp > 3.5 ? 9.2 : 5.2);
+            var csw = Math.sin(cop.phase) * 0.55;
+            cop.legs[0].rotation.x = csw;
+            cop.legs[1].rotation.x = -csw;
+            cop.arms[0].rotation.x = -csw * 0.5;
+          } else {
+            cop.legs[0].rotation.x *= 0.8;
+            cop.legs[1].rotation.x *= 0.8;
+          }
+          // Aim right arm straight at player with recoil kick
+          var recOff = cop.recoilT > 0 ? Math.sin((cop.recoilT / 0.18) * Math.PI) * 0.25 : 0;
+          cop.arms[1].rotation.x = 1.48 + recOff;
+          cop.aiming = cdist < 28;
+
+          // Shoot at player!
+          if (cdist < 26) {
+            cop.shootCd -= dt;
+            if (cop.shootCd <= 0) {
+              cop.shootCd = Math.max(0.72, 1.85 - wantedLevel * 0.26) + Math.random() * 0.55;
+              cop.recoilT = 0.18;
+              var cy0 = world.groundY(cop.x, cop.z);
+              var mzX = cop.x + 0.24 * Math.cos(cop.yaw) - 0.65 * Math.sin(cop.yaw);
+              var mzY = cy0 + 1.32;
+              var mzZ = cop.z - 0.24 * Math.sin(cop.yaw) - 0.65 * Math.cos(cop.yaw);
+              var spread = 0.55 + Math.min(1.6, Math.abs(focusSpeed || 0) * 0.12) + (cdist * 0.045);
+              var tgtX = playerPos.x + (Math.random() - 0.5) * spread;
+              var tgtY = (playerPos.y || world.groundY(playerPos.x, playerPos.z)) + 1.15 + (Math.random() - 0.5) * 0.35;
+              var tgtZ = playerPos.z + (Math.random() - 0.5) * spread;
+              if (fx && fx.spawnMuzzleFlash) fx.spawnMuzzleFlash(mzX, mzY, mzZ, 0.92);
+              if (fx && fx.spawnTracer) fx.spawnTracer(mzX, mzY, mzZ, tgtX, tgtY, tgtZ, 0xffd166);
+              if (sound && sound.playGunshot) sound.playGunshot("police");
+              // Realistic hit check (easier to dodge if running fast or driving)
+              var hitChance = Math.max(0.24, Math.min(0.72, 0.68 - cdist * 0.015 - Math.abs(focusSpeed || 0) * 0.032));
+              if (Math.random() < hitChance && onPlayerShot) {
+                var dmg = 7 + wantedLevel * 2;
+                onPlayerShot(dmg, cop.x, cop.z);
+              }
+            }
+          }
+          cop.g.position.set(cop.x, world.groundY(cop.x, cop.z), cop.z);
+          cop.g.rotation.y = cop.yaw;
+        } else {
+          // Wanted cleared or player dead: walk back toward patrol car and board it!
+          var homeCar = cop.car;
+          if (!homeCar || Math.hypot(homeCar.x - cop.x, homeCar.z - cop.z) < 2.2 || Math.hypot(focusX - cop.x, focusZ - cop.z) > 46) {
+            if (homeCar && homeCar.deployedOfficers > 0) homeCar.deployedOfficers--;
+            if (homeCar && homeCar.deployedOfficers <= 0) homeCar.officersOut = false;
+            root.remove(cop.g);
+            policeOfficers.splice(oi, 1);
+            continue;
+          }
+          var rx = homeCar.x - cop.x, rz = homeCar.z - cop.z;
+          var rd = Math.hypot(rx, rz) || 1;
+          cop.yaw = Math.atan2(-rx, -rz);
+          var rnx = cop.x + (rx / rd) * 3.8 * dt;
+          var rnz = cop.z + (rz / rd) * 3.8 * dt;
+          cop.x = rnx; cop.z = rnz;
+          cop.phase += dt * 6.0;
+          var rsw = Math.sin(cop.phase) * 0.45;
+          cop.legs[0].rotation.x = rsw; cop.legs[1].rotation.x = -rsw;
+          cop.arms[0].rotation.x = -rsw * 0.6; cop.arms[1].rotation.x = rsw * 0.5;
+          cop.g.position.set(cop.x, world.groundY(cop.x, cop.z), cop.z);
+          cop.g.rotation.y = cop.yaw;
+        }
+      }
+
+      // Emit dark damage smoke, burning 3D flames & explosive destruction for heavily damaged cars!
       for (var smi = 0; smi < vehicles.length; smi++) {
         var sv = vehicles[smi];
-        if (sv.kind === 'car' && !sv.playerDriven && ((sv.damage || 0) >= 42 || sv.oilLeak || sv.waterLeak)) {
+        if (sv.onFire && !sv.exploded) {
+          sv.fireTimer = (sv.fireTimer !== undefined ? sv.fireTimer : 9.0) - dt;
+          if (!sv.playerDriven) sv.curSpeed *= Math.exp(-3.5 * dt);
+          if (sv._fireGrp) {
+            sv._fireGrp.visible = true;
+            var flick = 0.85 + Math.sin(performance.now() * 0.025 + smi) * 0.25;
+            sv._fireGrp.scale.set(flick, 0.85 + Math.random() * 0.45, flick);
+          }
+          sv._fireTick = (sv._fireTick || 0) - dt;
+          if (fx && sv._fireTick <= 0) {
+            sv._fireTick = 0.14;
+            var fxX = sv.x - Math.sin(sv.yaw) * 1.15;
+            var fxZ = sv.z - Math.cos(sv.yaw) * 1.15;
+            var fxY = world.groundY(sv.x, sv.z) + 1.05;
+            if (fx.spawnFirePuff) fx.spawnFirePuff(fxX, fxY, fxZ, 1.05);
+            fx.spawnSmoke(fxX, fxY + 0.55, fxZ, (Math.random() - 0.5) * 0.4, 1.9, (Math.random() - 0.5) * 0.4, 0x1c1917, 0.35, 1.55, 0.72, 1.1);
+          }
+          if (sv.fireTimer <= 0) {
+            sv.exploded = true;
+            sv.onFire = false;
+            sv.engineBroken = true;
+            sv.curSpeed = 0;
+            sv.parked = true;
+            if (sv._fireGrp) sv._fireGrp.visible = false;
+            if (fx && fx.emitExplosion) fx.emitExplosion(sv.x, world.groundY(sv.x, sv.z) + 0.6, sv.z);
+            if (sound && sound.playCrash) sound.playCrash(1.0);
+            // Char vehicle meshes dark charcoal
+            if (sv.g && sv.g.traverse) {
+              sv.g.traverse(function (ch) {
+                if (ch.isMesh && ch.material && ch.material.color && !ch.material.transparent) {
+                  ch.material = ch.material.clone();
+                  ch.material.color.setHex(0x1f1c1a);
+                }
+              });
+            }
+            // Knock down & bleed nearby NPCs from blast!
+            for (var npE = 0; npE < peds.length; npE++) {
+              var ep = peds[npE];
+              if (ep.fallen) continue;
+              var ed = Math.hypot(ep.x - sv.x, ep.z - sv.z);
+              if (ed < 8.5) {
+                var enx = (ep.x - sv.x) / (ed || 1), enz = (ep.z - sv.z) / (ed || 1);
+                knockDownPed(ep, enx * 8.5, enz * 8.5, fx, sound);
+                if (fx && fx.spawnBloodPool) fx.spawnBloodPool(ep.x, world.groundY(ep.x, ep.z), ep.z, 1.1);
+              }
+            }
+          }
+        } else if (sv.kind === 'car' && !sv.playerDriven && ((sv.damage || 0) >= 42 || sv.oilLeak || sv.waterLeak || sv.exploded)) {
           sv._smokeTick = (sv._smokeTick || 0) - dt;
           if (fx && sv._smokeTick <= 0) {
-            sv._smokeTick = 0.24;
+            sv._smokeTick = sv.exploded ? 0.34 : 0.24;
             var hwx = sv.x - Math.sin(sv.yaw) * 1.35;
             var hwz = sv.z - Math.cos(sv.yaw) * 1.35;
-            fx.spawnSmoke(hwx, world.groundY(sv.x, sv.z) + 0.95, hwz, 0, 1.3, 0, sv.oilLeak ? 0x262626 : 0xd1d5db, 0.22, 0.85, 0.42, 0.72);
+            fx.spawnSmoke(hwx, world.groundY(sv.x, sv.z) + 0.95, hwz, 0, 1.3, 0, (sv.oilLeak || sv.exploded) ? 0x1c1917 : 0xd1d5db, 0.22, 0.85, 0.42, 0.72);
           }
         }
       }
@@ -1828,10 +3010,14 @@
           hitZ = (rz + v.z) * 0.5;
           if (v.kind === 'car') hardHit = true;
 
-          rx += sat.nx * sat.pen * 0.80;
-          rz += sat.nz * sat.pen * 0.80;
-          v.x -= sat.nx * sat.pen * 0.20;
-          v.z -= sat.nz * sat.pen * 0.20;
+          var isBus = v.model === 'bus';
+          var pushSelf = isBus ? 0.90 : 0.78;
+          var pushOther = 1.0 - pushSelf;
+          rx += sat.nx * sat.pen * pushSelf;
+          rz += sat.nz * sat.pen * pushSelf;
+          v.x -= sat.nx * sat.pen * pushOther;
+          v.z -= sat.nz * sat.pen * pushOther;
+          if (!v.parked) v.g.position.set(v.x, world.groundY(v.x, v.z), v.z);
           if (absSp > 3.2) {
             v.curSpeed = 0;
             // Apply real damage to struck NPC car too (broken lights, dents, smoke)!
@@ -1893,6 +3079,11 @@
       v.bikeBody.position.y = 0;
       v.parked = true;
       v.playerDriven = true;
+      if (v.routine) {
+        if (v.routine.npc && v.routine.npc.g) v.routine.npc.g.visible = false;
+        v.routine = null;
+      }
+      if (v.busRoute) v.busRoute = null;
       if (v.riderGroup) v.riderGroup.visible = false;
       if (v.isPolice) addCrime(2);
       else addCrime(1);
@@ -1930,7 +3121,27 @@
         var dot = d > 0.05 ? (dx * fxD + dz * fzD) / d : 1;
         if (dot > 0.15) { bestD = d; hitPed = pd; }
       }
-      if (!hitPed) return false;
+      if (!hitPed) {
+        // Also allow punching dismounted police officers!
+        for (var ci = 0; ci < policeOfficers.length; ci++) {
+          var cp = policeOfficers[ci];
+          if (cp.fallen) continue;
+          var cdx = cp.x - x, cdz = cp.z - z;
+          var cd = Math.hypot(cdx, cdz);
+          if (cd > 2.4) continue;
+          var cdot = cd > 0.05 ? (cdx * fxD + cdz * fzD) / cd : 1;
+          if (cdot > 0.15) {
+            cp.hp -= 38;
+            cp.vx = fxD * 5.0; cp.vz = fzD * 5.0;
+            if (fx) fx.emitImpact(cp.x, 1.1, cp.z, 0xdc2626, 4);
+            if (sound && sound.playPunch) sound.playPunch();
+            if (cp.hp <= 0) { cp.fallen = true; cp.fallTimer = 10.0; }
+            addCrime(2);
+            return true;
+          }
+        }
+        return false;
+      }
       knockDownPed(hitPed, fxD * 5.2, fzD * 5.2, fx, sound);
       if (sound && sound.playPunch) sound.playPunch();
       addCrime(1);
@@ -1940,7 +3151,21 @@
     function pushNearest(x, z, yaw, fx, sound) {
       var fxD = -Math.sin(yaw), fzD = -Math.cos(yaw);
       var pd = findNearestPed(x + fxD * 0.7, z + fzD * 0.7, 2.2);
-      if (!pd) return false;
+      if (!pd) {
+        for (var pci = 0; pci < policeOfficers.length; pci++) {
+          var pcp = policeOfficers[pci];
+          if (pcp.fallen) continue;
+          if (Math.hypot(pcp.x - (x + fxD * 0.7), pcp.z - (z + fzD * 0.7)) < 2.2) {
+            pcp.fallen = true; pcp.fallTimer = 6.0;
+            pcp.vx = fxD * 8.0; pcp.vz = fzD * 8.0;
+            if (fx) fx.emitDustBurst(pcp.x, 0.2, pcp.z, 5);
+            if (sound && sound.playPedHit) sound.playPedHit();
+            addCrime(2);
+            return true;
+          }
+        }
+        return false;
+      }
       pd.fallen = true;
       pd.fallTimer = 4.5;
       pd.vx = fxD * 8.4;
@@ -1983,7 +3208,163 @@
       pd.g.visible = true;
     }
 
-    return {
+    // Universal Weapon Raycast/Ballistics — hits Police, Pedestrians, Beach NPCs, Attendants, Cars, Uno & World Objects!
+    function shootFromPlayer(origin, dirX, dirZ, weaponDef, fx, sound, world, uno) {
+      var len = Math.hypot(dirX, dirZ) || 1;
+      var ux = dirX / len, uz = dirZ / len;
+      var pellets = weaponDef.pellets || 1;
+      var spread = weaponDef.spread || 0.04;
+      var range = weaponDef.range || 34;
+      var dmgPerPellet = weaponDef.damage || 35;
+      var anyHit = false;
+      var hitCop = false;
+      var hitInnocent = false;
+
+      for (var p = 0; p < pellets; p++) {
+        var ang = (Math.random() - 0.5) * spread * 2;
+        var ca = Math.cos(ang), sa = Math.sin(ang);
+        var rx = ux * ca - uz * sa;
+        var rz = ux * sa + uz * ca;
+
+        var bestT = range;
+        var bestType = null;
+        var bestObj = null;
+
+        // 1) Check uniformed police officers
+        for (var ci = 0; ci < policeOfficers.length; ci++) {
+          var cp = policeOfficers[ci];
+          if (cp.fallen) continue;
+          var dx = cp.x - origin.x, dz = cp.z - origin.z;
+          var proj = dx * rx + dz * rz;
+          if (proj < 0.2 || proj > bestT) continue;
+          var perp = Math.abs(dx * rz - dz * rx);
+          if (perp < 0.62) { bestT = proj; bestType = "cop"; bestObj = cp; }
+        }
+        // 2) Check pedestrians & family NPCs
+        for (var i = 0; i < peds.length; i++) {
+          var pd = peds[i];
+          if (pd.carried || pd.fallen) continue;
+          var dx2 = pd.x - origin.x, dz2 = pd.z - origin.z;
+          var proj2 = dx2 * rx + dz2 * rz;
+          if (proj2 < 0.2 || proj2 > bestT) continue;
+          var perp2 = Math.abs(dx2 * rz - dz2 * rx);
+          if (perp2 < 0.60) { bestT = proj2; bestType = "ped"; bestObj = pd; }
+        }
+        // 3) Check beach NPCs (sunbathers, swimmers, kids)
+        for (var bi = 0; bi < beachNpcs.length; bi++) {
+          var bn = beachNpcs[bi];
+          if (bn.fallen) continue;
+          var bx = bn.role === "bikiniSun" ? bn.homeX : bn.x;
+          var bz = bn.role === "bikiniSun" ? bn.homeZ : bn.z;
+          var dx3 = bx - origin.x, dz3 = bz - origin.z;
+          var proj3 = dx3 * rx + dz3 * rz;
+          if (proj3 < 0.2 || proj3 > bestT) continue;
+          var perp3 = Math.abs(dx3 * rz - dz3 * rx);
+          if (perp3 < 0.65) { bestT = proj3; bestType = "beach"; bestObj = bn; }
+        }
+        // 4) Check gas station attendants
+        var attIds = Object.keys(attendants);
+        for (var ai = 0; ai < attIds.length; ai++) {
+          var at = attendants[attIds[ai]];
+          if (at.fallen) continue;
+          var dx4 = at.x - origin.x, dz4 = at.z - origin.z;
+          var proj4 = dx4 * rx + dz4 * rz;
+          if (proj4 < 0.2 || proj4 > bestT) continue;
+          var perp4 = Math.abs(dx4 * rz - dz4 * rx);
+          if (perp4 < 0.62) { bestT = proj4; bestType = "att"; bestObj = at; }
+        }
+        // 5) Check vehicles (cars, police cars, buses, sound cars)
+        for (var vi = 0; vi < vehicles.length; vi++) {
+          var vv = vehicles[vi];
+          if (vv.playerDriven) continue;
+          var dx5 = vv.x - origin.x, dz5 = vv.z - origin.z;
+          var proj5 = dx5 * rx + dz5 * rz;
+          if (proj5 < 0.4 || proj5 > bestT) continue;
+          var perp5 = Math.abs(dx5 * rz - dz5 * rx);
+          if (perp5 < (vv.radius || 1.35)) { bestT = proj5; bestType = "veh"; bestObj = vv; }
+        }
+        // 6) Check player's own Fiat Uno-S
+        if (uno && uno.state) {
+          var us = uno.state;
+          var dxU = us.x - origin.x, dzU = us.z - origin.z;
+          var projU = dxU * rx + dzU * rz;
+          if (projU > 0.4 && projU < bestT && Math.abs(dxU * rz - dzU * rx) < 1.35) {
+            bestT = projU; bestType = "uno"; bestObj = us;
+          }
+        }
+        // 7) Check world objects (trees, street lamps, walls!)
+        var propHit = (world && world.shootProp) ? world.shootProp(origin.x, origin.z, rx, rz, bestT, fx, sound) : null;
+        if (propHit && propHit.hit && propHit.dist < bestT) {
+          bestT = propHit.dist;
+          bestType = "prop";
+          bestObj = propHit;
+          anyHit = true;
+        }
+
+        var endX = origin.x + rx * bestT;
+        var endY = origin.y - 0.04 + (Math.random() - 0.5) * 0.14;
+        var endZ = origin.z + rz * bestT;
+        if (fx && fx.spawnTracer) fx.spawnTracer(origin.x, origin.y, origin.z, endX, endY, endZ, 0xfff099);
+
+        var gyE = (world && world.groundY) ? world.groundY(endX, endZ) : 0;
+        if (bestType === "cop") {
+          anyHit = true; hitCop = true;
+          bestObj.hp -= dmgPerPellet;
+          if (fx && fx.spawnBloodSpurt) fx.spawnBloodSpurt(endX, 1.15, endZ, rx, rz, 8);
+          if (fx && fx.spawnBloodPool) fx.spawnBloodPool(bestObj.x, gyE, bestObj.z, bestObj.hp <= 0 ? 1.25 : 0.65);
+          if (sound && sound.playPedHit) sound.playPedHit();
+          if (bestObj.hp <= 0) {
+            bestObj.fallen = true; bestObj.fallTimer = 12.0;
+            bestObj.vx = rx * 5.2; bestObj.vz = rz * 5.2;
+          }
+        } else if (bestType === "ped") {
+          anyHit = true; hitInnocent = true;
+          bestObj.hp = (bestObj.hp !== undefined ? bestObj.hp : 60) - dmgPerPellet;
+          if (fx && fx.spawnBloodSpurt) fx.spawnBloodSpurt(endX, 1.10, endZ, rx, rz, 8);
+          if (fx && fx.spawnBloodPool) fx.spawnBloodPool(bestObj.x, gyE, bestObj.z, bestObj.hp <= 0 ? 1.25 : 0.65);
+          if (bestObj.hp <= 0) knockDownPed(bestObj, rx * 6.0, rz * 6.0, fx, sound);
+          else if (sound && sound.playPedHit) sound.playPedHit();
+        } else if (bestType === "beach") {
+          anyHit = true; hitInnocent = true;
+          bestObj.hp = (bestObj.hp !== undefined ? bestObj.hp : 55) - dmgPerPellet;
+          if (fx && fx.spawnBloodSpurt) fx.spawnBloodSpurt(endX, 0.9, endZ, rx, rz, 7);
+          if (fx && fx.spawnBloodPool) fx.spawnBloodPool(endX, gyE, endZ, 1.0);
+          if (bestObj.hp <= 0) { bestObj.fallen = true; bestObj.fallTimer = 11.0; }
+          if (sound && sound.playPedHit) sound.playPedHit();
+        } else if (bestType === "att") {
+          anyHit = true; hitInnocent = true;
+          bestObj.hp = (bestObj.hp !== undefined ? bestObj.hp : 65) - dmgPerPellet;
+          if (fx && fx.spawnBloodSpurt) fx.spawnBloodSpurt(endX, 1.1, endZ, rx, rz, 7);
+          if (fx && fx.spawnBloodPool) fx.spawnBloodPool(bestObj.x, gyE, bestObj.z, 0.95);
+          if (bestObj.hp <= 0) { bestObj.fallen = true; bestObj.fallTimer = 11.0; }
+          if (sound && sound.playPedHit) sound.playPedHit();
+        } else if (bestType === "veh") {
+          anyHit = true;
+          if (bestObj.isPolice) hitCop = true;
+          else hitInnocent = true;
+          if (fx && fx.spawnSparks) fx.spawnSparks(endX, 0.9, endZ, -rx, -rz, 9);
+          if (bestObj.kind === "car") {
+            applyCarDamage(bestObj, Math.round(dmgPerPellet * 0.48), false, false, 0, fx, sound, null);
+          }
+        } else if (bestType === "uno") {
+          anyHit = true;
+          bestObj.damage = Math.min(100, (bestObj.damage || 0) + Math.round(dmgPerPellet * 0.45));
+          if (fx && fx.spawnSparks) fx.spawnSparks(endX, 0.9, endZ, -rx, -rz, 9);
+          if (bestObj.damage >= 70 && !bestObj.onFire) {
+            bestObj.onFire = true;
+            bestObj.fireTimer = 12.0;
+          }
+        }
+      }
+
+      if (hitCop) addCrime(2);
+      else if (hitInnocent) addCrime(1);
+      else addCrime(1);
+
+      return { hit: anyHit, hitCop: hitCop, hitInnocent: hitInnocent };
+    }
+
+        return {
       update: update,
       collideAll: collideAll,
       getSupportY: getSupportY,
@@ -2004,6 +3385,22 @@
       getWantedLevel: function () { return wantedLevel; },
       clearWanted: function () { wantedLevel = 0; wantedCoolTimer = 0; },
       setOnPoliceCatch: function (cb) { onPoliceCatch = cb; },
+      setOnPlayerShot: function (cb) { onPlayerShot = cb; },
+      setPlayerDead: function (dead) { playerIsDead = !!dead; },
+      shootFromPlayer: shootFromPlayer,
+      resetPolice: resetPolice,
+      getPoliceOfficers: function () { return policeOfficers; },
+      getSoundCars: function () { return soundCars; },
+      triggerCashierWave: triggerCashierWave,
+      getDoorActors: function () {
+        var list = [];
+        for (var i = 0; i < shoppers.length; i++) list.push(shoppers[i]);
+        for (var j = 0; j < peds.length; j++) {
+          if (peds[j] && peds[j].home) list.push(peds[j]);
+        }
+        return list;
+      },
+      setMusicBeat: function (level, active) { musicBeat = Math.max(0, Math.min(1, level || 0)); musicActive = !!active; },
       getVehicles: function () { return vehicles; },
       getCounts: function () { return { vehicles: vehicles.length, peds: peds.length, beach: beachNpcs.length, attendants: Object.keys(attendants).length }; },
     };

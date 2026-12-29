@@ -86,14 +86,22 @@
             b1 = 1;    w1 = 1 - tSh;
           }
         } else if (y < 1.03) {
-          // Smooth hips -> thigh -> shin/knee weights
+          // Smooth hips -> thigh -> shin/knee weights with soft midline cross-blend (no crotch tear!)
           var legB = x >= 0 ? 7 : 9;
+          var otherLegB = x >= 0 ? 9 : 7;
           var shinB = x >= 0 ? 8 : 10;
-          var tHip = smoothstep(0.99, 0.85, y);
+          var tHip = smoothstep(0.98, 0.84, y);
           if (y < 0.58) {
             var tKnee = smoothstep(0.56, 0.44, y);
             b0 = shinB; w0 = tKnee;
             b1 = legB;  w1 = 1 - tKnee;
+          } else if (ax < 0.042 && y > 0.72) {
+            var tMid = smoothstep(0.0, 0.042, ax);
+            var hBl = tHip * (0.5 + 0.5 * tMid);
+            var oBl = tHip * (0.5 - 0.5 * tMid);
+            b0 = legB; w0 = hBl + (1 - tHip) * 0.5;
+            b1 = (y > 0.84) ? 0 : otherLegB;
+            w1 = (y > 0.84) ? (1 - tHip) * 0.5 : Math.max(0.08, oBl);
           } else {
             b0 = legB; w0 = tHip;
             b1 = 0;    w1 = 1 - tHip;
@@ -158,6 +166,8 @@
       outfitMats: outfitMats,
     };
   }
+  window.buildAutoSkinnedGlb = buildAutoSkinnedGlb;
+  window._playerGlbWaiters = window._playerGlbWaiters || [];
 
   function createMechanic(scene, tex) {
     var root = new THREE.Group();
@@ -264,6 +274,90 @@
     cLegR.position.set(0.085, -0.38, 0); carryGroup.add(cLegR);
     root.add(carryGroup);
 
+    // Composite 3D equipped weapons (Pistola, Doze/Shotgun, SMG)
+    var weaponMount = new THREE.Group();
+    weaponMount.position.set(0.28, 1.18, -0.34);
+    weaponMount.visible = false;
+    var gunSteel = new THREE.MeshStandardMaterial({ color: 0x262d36, roughness: 0.28, metalness: 0.88 });
+    var gunChrome = new THREE.MeshStandardMaterial({ color: 0x9ca3af, roughness: 0.22, metalness: 0.92 });
+    var gunDark = new THREE.MeshStandardMaterial({ color: 0x111418, roughness: 0.58, metalness: 0.35 });
+    var gunWood = new THREE.MeshStandardMaterial({ color: 0x6b3e22, roughness: 0.68, metalness: 0.06 });
+
+    // Pistola 9mm (slide serrations, ejection port, sights, trigger guard, angled grip)
+    var gPistol = new THREE.Group();
+    var pSlide = new THREE.Mesh(new THREE.BoxGeometry(0.052, 0.058, 0.26), gunSteel);
+    pSlide.position.set(0, 0.036, -0.105); gPistol.add(pSlide);
+    var pFrame = new THREE.Mesh(new THREE.BoxGeometry(0.046, 0.036, 0.22), gunDark);
+    pFrame.position.set(0, 0.002, -0.09); gPistol.add(pFrame);
+    var pEject = new THREE.Mesh(new THREE.BoxGeometry(0.055, 0.022, 0.06), gunChrome);
+    pEject.position.set(0, 0.046, -0.08); gPistol.add(pEject);
+    var pSight = new THREE.Mesh(new THREE.BoxGeometry(0.012, 0.018, 0.016), gunChrome);
+    pSight.position.set(0, 0.072, -0.215); gPistol.add(pSight);
+    var pGrip = new THREE.Mesh(new THREE.BoxGeometry(0.044, 0.145, 0.062), gunDark);
+    pGrip.position.set(0, -0.058, 0.002); pGrip.rotation.x = 0.26; gPistol.add(pGrip);
+    var pGuard = new THREE.Mesh(new THREE.BoxGeometry(0.018, 0.042, 0.065), gunDark);
+    pGuard.position.set(0, -0.030, -0.065); gPistol.add(pGuard);
+    var pBarrel = new THREE.Mesh(new THREE.CylinderGeometry(0.014, 0.014, 0.08, 10), gunChrome);
+    pBarrel.rotation.x = Math.PI / 2; pBarrel.position.set(0, 0.036, -0.245); gPistol.add(pBarrel);
+    gPistol.visible = false;
+    weaponMount.add(gPistol);
+
+    // Espingarda Doze Pump-Action (wood stock/pump, vented steel barrel, magazine tube, brass bead)
+    var gShotgun = new THREE.Group();
+    var shBody = new THREE.Mesh(new THREE.BoxGeometry(0.066, 0.086, 0.36), gunSteel);
+    shBody.position.set(0, 0.022, -0.06); gShotgun.add(shBody);
+    var shBolt = new THREE.Mesh(new THREE.BoxGeometry(0.070, 0.028, 0.095), gunChrome);
+    shBolt.position.set(0, 0.036, -0.08); gShotgun.add(shBolt);
+    var shBarrel = new THREE.Mesh(new THREE.CylinderGeometry(0.021, 0.021, 0.62, 10), gunSteel);
+    shBarrel.rotation.x = Math.PI / 2; shBarrel.position.set(0, 0.044, -0.47); gShotgun.add(shBarrel);
+    var shBead = new THREE.Mesh(new THREE.SphereGeometry(0.010, 6, 6), new THREE.MeshBasicMaterial({ color: 0xfacc15 }));
+    shBead.position.set(0, 0.068, -0.75); gShotgun.add(shBead);
+    var shTube = new THREE.Mesh(new THREE.CylinderGeometry(0.017, 0.017, 0.48, 10), gunDark);
+    shTube.rotation.x = Math.PI / 2; shTube.position.set(0, 0.004, -0.39); gShotgun.add(shTube);
+    var shPump = new THREE.Mesh(new THREE.BoxGeometry(0.074, 0.068, 0.20), gunWood);
+    shPump.position.set(0, 0.002, -0.36); gShotgun.add(shPump);
+    var shStock = new THREE.Mesh(new THREE.BoxGeometry(0.060, 0.115, 0.32), gunWood);
+    shStock.position.set(0, -0.022, 0.24); shStock.rotation.x = -0.16; gShotgun.add(shStock);
+    var shGrip = new THREE.Mesh(new THREE.BoxGeometry(0.048, 0.125, 0.058), gunWood);
+    shGrip.position.set(0, -0.055, 0.07); shGrip.rotation.x = 0.32; gShotgun.add(shGrip);
+    gShotgun.visible = false;
+    weaponMount.add(gShotgun);
+
+    // Submetralhadora SMG Tactical (top rail, reflex dot, curved magazine, suppressor tip, folding stock)
+    var gSmg = new THREE.Group();
+    var smBody = new THREE.Mesh(new THREE.BoxGeometry(0.068, 0.095, 0.34), gunDark);
+    smBody.position.set(0, 0.022, -0.10); gSmg.add(smBody);
+    var smTop = new THREE.Mesh(new THREE.BoxGeometry(0.044, 0.026, 0.28), gunSteel);
+    smTop.position.set(0, 0.076, -0.09); gSmg.add(smTop);
+    var smDot = new THREE.Mesh(new THREE.BoxGeometry(0.036, 0.038, 0.052), gunSteel);
+    smDot.position.set(0, 0.104, -0.05); gSmg.add(smDot);
+    var smLens = new THREE.Mesh(new THREE.BoxGeometry(0.018, 0.018, 0.010), new THREE.MeshBasicMaterial({ color: 0xef4444 }));
+    smLens.position.set(0, 0.106, -0.074); gSmg.add(smLens);
+    var smBarrel = new THREE.Mesh(new THREE.CylinderGeometry(0.018, 0.018, 0.24, 10), gunSteel);
+    smBarrel.rotation.x = Math.PI / 2; smBarrel.position.set(0, 0.028, -0.36); gSmg.add(smBarrel);
+    var smSupp = new THREE.Mesh(new THREE.CylinderGeometry(0.026, 0.026, 0.14, 10), gunDark);
+    smSupp.rotation.x = Math.PI / 2; smSupp.position.set(0, 0.028, -0.49); gSmg.add(smSupp);
+    var smMag = new THREE.Mesh(new THREE.BoxGeometry(0.036, 0.22, 0.056), gunSteel);
+    smMag.position.set(0, -0.10, -0.14); smMag.rotation.x = -0.18; gSmg.add(smMag);
+    var smGrip = new THREE.Mesh(new THREE.BoxGeometry(0.046, 0.135, 0.058), gunDark);
+    smGrip.position.set(0, -0.058, 0.01); smGrip.rotation.x = 0.24; gSmg.add(smGrip);
+    var smStock = new THREE.Mesh(new THREE.BoxGeometry(0.032, 0.072, 0.24), gunSteel);
+    smStock.position.set(0, 0.024, 0.18); gSmg.add(smStock);
+    gSmg.visible = false;
+    weaponMount.add(gSmg);
+
+    root.add(weaponMount);
+
+    function syncWeaponVis() {
+      var w = st.weapon;
+      var show = !!w && !st.carrying;
+      weaponMount.visible = show;
+      gPistol.visible = w === "pistol";
+      gShotgun.visible = w === "shotgun";
+      gSmg.visible = w === "smg";
+    }
+
+
     // Load local high-detail GLB character model and auto-rig it cleanly!
     var glbRig = null;
     var usingGlb = false;
@@ -284,11 +378,19 @@
         '/models/player.glb?v=12',
         function (gltf) {
           try {
+            window._sharedPlayerGlbScene = gltf.scene;
             glbRig = buildAutoSkinnedGlb(gltf.scene);
             root.add(glbRig.holder);
             rig.visible = false;
             usingGlb = true;
             if (pendingOutfit) applyGlbOutfit(pendingOutfit[0], pendingOutfit[1]);
+            if (Array.isArray(window._playerGlbWaiters)) {
+              var ws = window._playerGlbWaiters.slice();
+              window._playerGlbWaiters.length = 0;
+              for (var wi = 0; wi < ws.length; wi++) {
+                try { ws[wi](gltf.scene); } catch (_e) {}
+              }
+            }
           } catch (err) {
             console.warn('[Mechanic] Falha ao preparar esqueleto do player.glb:', err);
           }
@@ -305,8 +407,9 @@
     var st = {
       x: -4.5, y: 0, vy: 0, airborne: false, z: -2.5, yaw: 0.25,
       vx: 0, vz: 0, speed: 0, phase: 0, lastHalf: 0, visible: true,
-      crouching: false, punchT: 0, punchHand: 1, pushT: 0, carrying: null,
+      crouching: false, punchT: 0, punchHand: 1, pushT: 0, carrying: null, weapon: null, shootT: 0, aimHoldT: 0, aimBlend: 0,
       coyoteT: 0, jumpBufT: 0, landSquash: 0, leanBank: 0,
+      wetTimer: 0, inPool: false, inOcean: false, swimming: false, oceanDepth: 0, energyBoostT: 0, _lastPoolSplash: 0,
     };
 
     // Apply smooth anatomical animation to the auto-skinned player.glb bones!
@@ -316,47 +419,94 @@
       var b = glbRig.bones;
       var k = Math.min(1, dt * 13);
 
-      var hipsY = 0.98 - cAmt * 0.30 - st.landSquash * 0.08 + (st.speed > 0.25 && !st.airborne ? Math.abs(s) * (0.032 + runRatio * 0.025) : Math.sin(st.phase) * 0.01);
-      var spineX = cAmt * 0.30 + (st.airborne ? 0.14 : runRatio * 0.18);
+      var mov = st.speed > 0.25 && !st.airborne;
+      var bobWalk = mov ? Math.cos(st.phase * 2) * (0.018 + runRatio * 0.018) : Math.sin(st.phase) * 0.006;
+      var hipsY = 0.98 - cAmt * 0.28 - st.landSquash * 0.08 + bobWalk;
+      var spineX = cAmt * 0.28 + (st.airborne ? 0.12 : (mov ? 0.04 + runRatio * 0.11 : 0));
       var spineY = 0;
-      var spineZ = st.leanBank;
+      var spineZ = st.leanBank * 0.85;
 
       var lThighX = 0, rThighX = 0, lShinX = 0, rShinX = 0;
-      var lArmX = 0, rArmX = 0, lArmZ = -1.36, rArmZ = 1.36;
-      var lForeY = -0.18, rForeY = 0.18;
+      var lArmX = 0, rArmX = 0, lArmZ = -1.46, rArmZ = 1.46;
+      var lForeY = -0.14, rForeY = 0.14;
 
       if (st.airborne) {
-        lThighX = -0.46; rThighX = 0.28;
-        lShinX = 0.85;   rShinX = 0.52;
-        lArmX = st.carrying ? -1.15 : 0.38;
-        rArmX = st.carrying ? -1.15 : 0.38;
-        lArmZ = st.carrying ? -0.95 : -1.12;
-        rArmZ = st.carrying ? 0.95 : 1.12;
-        lForeY = st.carrying ? -0.95 : -0.45;
-        rForeY = st.carrying ? 0.95 : 0.45;
-      } else if (st.speed > 0.25) {
-        var amp = (0.34 + runRatio * 0.56) * (cAmt ? 0.72 : 1.0);
-        lThighX = -s * amp - cAmt * 0.56;
-        rThighX = s * amp - cAmt * 0.56;
-        lShinX = Math.max(0.05, Math.cos(st.phase) * amp * 1.15) + cAmt * 0.78;
-        rShinX = Math.max(0.05, -Math.cos(st.phase) * amp * 1.15) + cAmt * 0.78;
-        lArmX = s * amp * 0.88;
-        rArmX = -s * amp * 0.88;
-        lForeY = -0.35 - runRatio * 0.65;
-        rForeY = 0.35 + runRatio * 0.65;
-        spineY = -s * (0.08 + runRatio * 0.08);
+        lThighX = -0.40; rThighX = 0.22;
+        lShinX = 0.72;   rShinX = 0.42;
+        lArmX = st.carrying ? -1.15 : 0.30;
+        rArmX = st.carrying ? -1.15 : 0.30;
+        lArmZ = st.carrying ? -0.95 : -1.24;
+        rArmZ = st.carrying ? 0.95 : 1.24;
+        lForeY = st.carrying ? -0.95 : -0.38;
+        rForeY = st.carrying ? 0.95 : 0.38;
+      } else if (mov) {
+        // Biomechanical gait: thigh swings cleanly; knee bends ONLY during swing-through, straightens at heel strike!
+        var strideAmp = (0.28 + runRatio * 0.34) * (cAmt ? 0.72 : 1.0);
+        lThighX = -s * strideAmp - cAmt * 0.50;
+        rThighX = s * strideAmp - cAmt * 0.50;
+        var lSwing = Math.max(0, Math.sin(st.phase - 1.15));
+        var rSwing = Math.max(0, Math.sin(st.phase + Math.PI - 1.15));
+        lShinX = 0.06 + lSwing * (0.38 + runRatio * 0.36) + cAmt * 0.72;
+        rShinX = 0.06 + rSwing * (0.38 + runRatio * 0.36) + cAmt * 0.72;
+        // Relaxed contralateral arm swing (arms stay comfortably close to ribs)
+        var armAmp = 0.26 + runRatio * 0.34;
+        lArmX = s * armAmp;
+        rArmX = -s * armAmp;
+        lForeY = -(0.18 + Math.max(0, -s) * 0.24 + runRatio * 0.38);
+        rForeY = (0.18 + Math.max(0, s) * 0.24 + runRatio * 0.38);
+        spineY = -s * (0.055 + runRatio * 0.055);
+        spineZ += s * (0.018 + runRatio * 0.016);
       } else {
-        lThighX = -cAmt * 0.58;
-        rThighX = -cAmt * 0.58;
-        lShinX = cAmt * 0.88;
-        rShinX = cAmt * 0.88;
+        lThighX = -cAmt * 0.54;
+        rThighX = -cAmt * 0.54;
+        lShinX = cAmt * 0.84;
+        rShinX = cAmt * 0.84;
       }
 
-      // Upper-body action overlays (Carry, Push, Punch)
+      // Upper-body action overlays (Carry, Aim/Shoot, Push, Punch, Pool/Ocean Swim)
+      if ((st.inPool || st.swimming) && !st.carrying && !st.weapon) {
+        if (st.swimming) {
+          // Freestyle / breaststroke swim arms + flutter kick!
+          var swPhase = st.phase * 1.45;
+          var swS = Math.sin(swPhase);
+          lArmX = -1.65 + swS * 0.85;
+          rArmX = -1.65 - swS * 0.85;
+          lArmZ = -0.68 - Math.max(0, Math.cos(swPhase)) * 0.55;
+          rArmZ = 0.68 + Math.max(0, -Math.cos(swPhase)) * 0.55;
+          lForeY = -0.25;
+          rForeY = 0.25;
+          lThighX = Math.sin(swPhase * 1.8) * 0.42;
+          rThighX = -Math.sin(swPhase * 1.8) * 0.42;
+          lShinX = 0.22 + Math.max(0, -Math.sin(swPhase * 1.8)) * 0.35;
+          rShinX = 0.22 + Math.max(0, Math.sin(swPhase * 1.8)) * 0.35;
+        } else {
+          var swimW = Math.sin(st.phase * 0.9);
+          lArmX = -0.35 + swimW * 0.35;
+          rArmX = -0.35 - swimW * 0.35;
+          lArmZ = -1.02 - Math.abs(swimW) * 0.16;
+          rArmZ = 1.02 + Math.abs(swimW) * 0.16;
+          lForeY = -0.36;
+          rForeY = 0.36;
+        }
+      }
       if (st.carrying) {
         lArmX = -1.08; rArmX = -1.08;
         lArmZ = -1.18; rArmZ = 1.18;
         lForeY = -1.05; rForeY = 1.05;
+      } else if (st.weapon && !st.carrying) {
+        var ab = st.aimBlend || 0;
+        var recG = st.shootT > 0 ? Math.sin((st.shootT / 0.20) * Math.PI) : 0;
+        // Relaxed low-ready when walking/idle (ab=0), crisp raised firing stance when shooting (ab=1)!
+        var walkSwingR = mov ? -s * 0.16 : 0;
+        rArmX = lerp(-0.34 + walkSwingR, -1.48 - recG * 0.24, ab);
+        rArmZ = lerp(1.38, 1.46, ab);
+        rForeY = lerp(0.28, 0.05, ab);
+        if (st.weapon === "shotgun" || st.weapon === "smg") {
+          var walkSwingL = mov ? s * 0.14 : 0;
+          lArmX = lerp(-0.26 + walkSwingL, -1.24 - recG * 0.14, ab);
+          lArmZ = lerp(-1.32, -0.35, ab);
+          lForeY = lerp(-0.24, -0.52, ab);
+        }
       } else if (st.pushT > 0) {
         var pEnv = Math.sin((st.pushT / 0.34) * Math.PI);
         lArmX = lerp(lArmX, -1.42, pEnv);
@@ -386,6 +536,7 @@
       b.spine.rotation.y = lerp(b.spine.rotation.y, spineY, k);
       b.spine.rotation.z = lerp(b.spine.rotation.z, spineZ, k);
       b.head.rotation.x = lerp(b.head.rotation.x, -spineX * 0.45, k);
+      b.head.rotation.y = lerp(b.head.rotation.y, -spineY * 0.72, k);
 
       b.lThigh.rotation.x = lerp(b.lThigh.rotation.x, lThighX, k);
       b.rThigh.rotation.x = lerp(b.rThigh.rotation.x, rThighX, k);
@@ -482,18 +633,75 @@
         } else {
           carryGroup.visible = false;
         }
+        syncWeaponVis();
       },
       getCarrying: function () { return st.carrying; },
+      setWeapon: function (weaponId) {
+        st.weapon = weaponId || null;
+        syncWeaponVis();
+      },
+      getWeapon: function () { return st.weapon; },
+      isWet: function () { return st.wetTimer > 0.1; },
+      isInPool: function () { return !!st.inPool; },
+      isInOcean: function () { return !!st.inOcean; },
+      isSwimming: function () { return !!st.swimming; },
+      setEnergyBoost: function (sec) { st.energyBoostT = Math.max(st.energyBoostT || 0, sec || 18); },
+      getEnergyBoost: function () { return st.energyBoostT || 0; },
+      triggerShot: function () {
+        if (!st.visible || !st.weapon || st.carrying) return false;
+        st.shootT = 0.20;
+        st.aimHoldT = 2.4;
+        return true;
+      },
+      getMuzzleWorldPos: function () {
+        var fw = st.weapon === "shotgun" ? 1.05 : st.weapon === "smg" ? 0.86 : 0.68;
+        var sy = st.y + (st.crouching ? 0.98 : 1.28);
+        var cY = Math.cos(st.yaw), sY = Math.sin(st.yaw);
+        return {
+          x: st.x + 0.24 * cY - fw * sY,
+          y: sy,
+          z: st.z - 0.24 * sY - fw * cY,
+        };
+      },
       update: function (dt, mx, mz, running, world, sound, uno, traffic) {
         if (!st.visible) return;
         if (st.punchT > 0) st.punchT = Math.max(0, st.punchT - dt);
+        if (st.shootT > 0) st.shootT = Math.max(0, st.shootT - dt);
+        if (st.aimHoldT > 0) st.aimHoldT = Math.max(0, st.aimHoldT - dt);
+        var wantAim = (st.weapon && !st.carrying && st.aimHoldT > 0) ? 1 : 0;
+        st.aimBlend = lerp(st.aimBlend || 0, wantAim, Math.min(1, dt * (wantAim ? 16 : 5.5)));
         if (st.pushT > 0) st.pushT = Math.max(0, st.pushT - dt);
         if (st.jumpBufT > 0) st.jumpBufT = Math.max(0, st.jumpBufT - dt);
         if (st.coyoteT > 0) st.coyoteT = Math.max(0, st.coyoteT - dt);
         st.landSquash *= Math.exp(-9.0 * dt);
+        if (st.energyBoostT > 0) st.energyBoostT = Math.max(0, st.energyBoostT - dt);
+        if (st.wetTimer > 0 && !st.inPool && !st.inOcean) st.wetTimer = Math.max(0, st.wetTimer - dt);
+
+        var curPool = (world && world.isInPool) ? world.isInPool(st.x, st.z) : null;
+        var curOcean = (world && world.isInOcean) ? world.isInOcean(st.x, st.z) : null;
+        var wasWetWater = st.inPool || st.inOcean;
+        st.inPool = !!curPool;
+        st.inOcean = !!curOcean;
+        st.oceanDepth = curOcean ? curOcean.depth : 0;
+        st.swimming = !!(curOcean && curOcean.depth > 0.72);
+        if (st.inPool || st.inOcean) {
+          st.wetTimer = 26.0;
+          if (!wasWetWater && sound && sound.playWater) sound.playWater();
+        }
+        // Subtle glossy wet sheen on clothes when damp from the pool or sea!
+        var wetFrac = Math.min(1, st.wetTimer / 18.0);
+        if (glbRig && glbRig.outfitMats) {
+          if (glbRig.outfitMats.top) glbRig.outfitMats.top.roughness = 0.62 - wetFrac * 0.36;
+          if (glbRig.outfitMats.bottom) glbRig.outfitMats.bottom.roughness = 0.64 - wetFrac * 0.36;
+        }
+        shirtMat.roughness = 0.88 - wetFrac * 0.52;
+        overallMat.roughness = 0.85 - wetFrac * 0.52;
 
         var len = Math.hypot(mx, mz);
         var baseMax = running ? 10.8 : 4.8;
+        if (st.energyBoostT > 0) baseMax *= 1.38;
+        if (st.swimming) baseMax *= (running ? 0.68 : 0.74);
+        else if (st.inPool || (st.inOcean && st.oceanDepth > 0.25)) baseMax *= 0.64;
         if (st.crouching) baseMax *= 0.56;
         if (st.carrying) baseMax *= 0.78;
         var tgtVx = 0, tgtVz = 0;
@@ -539,6 +747,14 @@
 
         // Compute true walkable surface height (ground, ramp, walls/fences, benches, Uno, traffic vehicles!)
         var targetSurfY = querySupportY(col.x, col.z, 0.42, st.y, world, uno, traffic);
+        var nextPool = (world && world.isInPool) ? world.isInPool(col.x, col.z) : null;
+        var nextOcean = (world && world.isInOcean) ? world.isInOcean(col.x, col.z) : null;
+        if (nextPool) {
+          targetSurfY = nextPool.waterY - 0.72 + Math.sin(performance.now() * 0.004) * 0.045;
+        } else if (nextOcean && nextOcean.depth > 0.72) {
+          // Buoyant floating swim height at sea surface!
+          targetSurfY = nextOcean.waterY - 1.15 + Math.sin(performance.now() * 0.0032 + col.x * 0.15) * 0.09;
+        }
         var nextRamp = world.getRampAt ? world.getRampAt(col.x, col.z) : null;
         var baseNextG = world.groundY(col.x, col.z);
         if (nextRamp && (baseNextG + nextRamp.y) > st.y + 0.68 && (st.y - world.groundY(st.x, st.z)) < nextRamp.y - 0.55) {
@@ -581,7 +797,7 @@
         var cAmt = st.crouching && !st.airborne ? 1 : 0;
         var runRatio = Math.min(1, Math.max(0, (st.speed - 1.0) / 9.2));
         if (!st.airborne && st.speed > 0.25) {
-          st.phase += dt * (5.2 + runRatio * 8.4);
+          st.phase += dt * (3.6 + Math.min(1, st.speed / 8.5) * 6.8);
           var half = Math.floor(st.phase / Math.PI);
           if (half !== st.lastHalf) { st.lastHalf = half; sound.playStep(); }
         } else {
@@ -590,6 +806,8 @@
         var s = Math.sin(st.phase);
 
         if (usingGlb && glbRig) {
+          var wantTilt = st.swimming ? (st.speed > 0.35 ? -0.95 : -0.22) : 0;
+          glbRig.holder.rotation.x = lerp(glbRig.holder.rotation.x, wantTilt, Math.min(1, dt * 6.5));
           poseGlbLocomotion(dt, cAmt, runRatio, st.airborne ? 1 : 0, s);
           carryGroup.position.set(0, cAmt ? 0.88 : 1.18, -0.44);
         } else {
@@ -627,6 +845,16 @@
             la.sh.rotation.x = 1.15; ra.sh.rotation.x = 1.15;
             la.sh.rotation.z = -0.18; ra.sh.rotation.z = 0.18;
             la.el.rotation.x = 0.92; ra.el.rotation.x = 0.92;
+          } else if (st.weapon && !st.carrying) {
+            var abF = st.aimBlend || 0;
+            var recP = st.shootT > 0 ? Math.sin((st.shootT / 0.20) * Math.PI) : 0;
+            ra.sh.rotation.x = lerp(0.32, 1.48 + recP * 0.22, abF);
+            ra.el.rotation.x = lerp(0.38, 0.08, abF);
+            if (st.weapon === "shotgun" || st.weapon === "smg") {
+              la.sh.rotation.x = lerp(0.24, 1.24 + recP * 0.12, abF);
+              la.sh.rotation.z = lerp(-0.08, -0.32, abF);
+              la.el.rotation.x = lerp(0.32, 0.45, abF);
+            }
           } else if (st.pushT > 0) {
             var pEnv = Math.sin((st.pushT / 0.34) * Math.PI);
             la.sh.rotation.x = 1.48 * pEnv; ra.sh.rotation.x = 1.48 * pEnv;
@@ -651,11 +879,24 @@
         ao.position.y = Math.max(-0.5, targetSurfY - st.y) + 0.025;
         ao.scale.setScalar(Math.max(0.55, 1 - (st.y - targetSurfY) * 0.18));
 
+        if (st.weapon && !st.carrying) {
+          var abM = st.aimBlend || 0;
+          var kick = st.shootT > 0 ? Math.sin((st.shootT / 0.20) * Math.PI) : 0;
+          var gaitBob = (!st.airborne && st.speed > 0.25) ? Math.sin(st.phase * 2) * 0.022 * (1 - abM) : 0;
+          weaponMount.position.set(
+            lerp(0.32, 0.24, abM),
+            lerp(cAmt ? 0.72 : 0.92, cAmt ? 0.96 : 1.24, abM) + gaitBob,
+            lerp(-0.14, -0.38 + kick * 0.12, abM)
+          );
+          weaponMount.rotation.x = lerp(-0.88, kick * 0.24, abM);
+          weaponMount.rotation.z = lerp(-0.22, 0, abM);
+        }
         root.position.set(st.x, st.y, st.z);
         root.rotation.y = st.yaw;
       },
       // Used during smooth car door entry/exit animation (crouch/step-in effect)
       setPose: function (x, y, z, yaw, crouch) {
+        weaponMount.visible = false;
         st.x = x; st.y = y; st.z = z; st.yaw = yaw;
         var c = crouch || 0;
         ao.visible = true;
@@ -690,6 +931,7 @@
       },
       // Realistic seated rider posture for motorcycles & bicycles (character faces -Z)
       setRidePose: function (x, y, z, yaw, kind, steer, pedalPhase, lean) {
+        weaponMount.visible = false;
         st.x = x; st.y = y; st.z = z; st.yaw = yaw;
         var isBike = kind === 'bike';
         var s = steer || 0;

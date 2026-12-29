@@ -404,5 +404,78 @@
     s.start(now, 0.2, 0.28);
   };
 
+  Sound.prototype.playGunshot = function (kind) {
+    if (!this.ready || !this.noiseBuf) return;
+    var now = this.ctx.currentTime;
+    var isShotgun = kind === "shotgun";
+    var isSmg = kind === "smg";
+    var isPolice = kind === "police";
+    var src = this.ctx.createBufferSource();
+    src.buffer = this.noiseBuf;
+    var bp = this.ctx.createBiquadFilter();
+    bp.type = "bandpass";
+    bp.frequency.setValueAtTime(isShotgun ? 580 : isSmg ? 1650 : isPolice ? 1280 : 1420, now);
+    bp.frequency.exponentialRampToValueAtTime(isShotgun ? 140 : 280, now + (isShotgun ? 0.24 : 0.11));
+    bp.Q.value = isShotgun ? 0.9 : 1.5;
+    var g = this.ctx.createGain();
+    var vol = isShotgun ? 0.48 : isSmg ? 0.24 : isPolice ? 0.22 : 0.30;
+    g.gain.setValueAtTime(vol, now);
+    g.gain.exponentialRampToValueAtTime(0.001, now + (isShotgun ? 0.26 : isSmg ? 0.08 : 0.13));
+    src.connect(bp).connect(g).connect(this.master);
+    src.start(now, Math.random() * 0.4, isShotgun ? 0.28 : 0.15);
+
+    var o = this.ctx.createOscillator();
+    var og = this.ctx.createGain();
+    o.type = isShotgun ? "sawtooth" : "triangle";
+    o.frequency.setValueAtTime(isShotgun ? 150 : isSmg ? 280 : 220, now);
+    o.frequency.exponentialRampToValueAtTime(42, now + (isShotgun ? 0.16 : 0.07));
+    og.gain.setValueAtTime(isShotgun ? 0.36 : 0.18, now);
+    og.gain.exponentialRampToValueAtTime(0.001, now + (isShotgun ? 0.18 : 0.08));
+    o.connect(og).connect(this.master);
+    o.start(now); o.stop(now + (isShotgun ? 0.19 : 0.09));
+  };
+  Sound.prototype.playReload = function () {
+    if (!this.ready) return;
+    var now = this.ctx.currentTime;
+    [520, 740].forEach(function (freq, idx) {
+      var o = this.ctx.createOscillator();
+      var g = this.ctx.createGain();
+      o.type = "square";
+      o.frequency.value = freq;
+      g.gain.setValueAtTime(0.001, now + idx * 0.08);
+      g.gain.linearRampToValueAtTime(0.09, now + idx * 0.08 + 0.01);
+      g.gain.exponentialRampToValueAtTime(0.001, now + idx * 0.08 + 0.06);
+      o.connect(g).connect(this.master);
+      o.start(now + idx * 0.08); o.stop(now + idx * 0.08 + 0.07);
+    }, this);
+  };
+  Sound.prototype.playPlayerHit = function () {
+    if (!this.ready) return;
+    var now = this.ctx.currentTime;
+    var o = this.ctx.createOscillator();
+    var g = this.ctx.createGain();
+    o.type = "sawtooth";
+    o.frequency.setValueAtTime(140, now);
+    o.frequency.exponentialRampToValueAtTime(46, now + 0.14);
+    g.gain.setValueAtTime(0.28, now);
+    g.gain.exponentialRampToValueAtTime(0.001, now + 0.15);
+    o.connect(g).connect(this.master);
+    o.start(now); o.stop(now + 0.16);
+  };
+  Sound.prototype.playBuy = function () {
+    if (!this.ready) return;
+    var now = this.ctx.currentTime;
+    [660, 880, 1120].forEach(function (freq, idx) {
+      var o = this.ctx.createOscillator();
+      var g = this.ctx.createGain();
+      o.type = "triangle";
+      o.frequency.value = freq;
+      g.gain.setValueAtTime(0.001, now + idx * 0.055);
+      g.gain.linearRampToValueAtTime(0.11, now + idx * 0.055 + 0.01);
+      g.gain.exponentialRampToValueAtTime(0.001, now + idx * 0.055 + 0.09);
+      o.connect(g).connect(this.master);
+      o.start(now + idx * 0.055); o.stop(now + idx * 0.055 + 0.10);
+    }, this);
+  };
   window.UnoSound = new Sound();
 })();

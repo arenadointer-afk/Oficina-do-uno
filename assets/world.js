@@ -29,6 +29,13 @@
     };
     var extraPumps = [];
     var extraAirs = [];
+    var homePools = [];
+    var activePools = [];
+    var homeDoors = [];
+    var activeDoors = [];
+    var homeInteriors = [];
+    var activeInteriors = [];
+    var convenienceStoreInfo = null;
 
     function addColTo(arr, x, z, w, d, topY) {
       var c = { x: x, z: z, hw: w / 2, hd: d / 2, topY: (typeof topY === 'number' ? topY : 3.6), disabled: false, prop: null };
@@ -748,6 +755,7 @@
       banco: new THREE.MeshStandardMaterial({ map: tex.bancoSign, emissive: 0x222222, emissiveIntensity: 0.45 }),
       roupas: new THREE.MeshStandardMaterial({ map: tex.roupasSign, emissive: 0x222222, emissiveIntensity: 0.45 }),
       garagem: new THREE.MeshStandardMaterial({ map: tex.garagemSign, emissive: 0x3b1f05, emissiveIntensity: 0.45 }),
+      armas: new THREE.MeshStandardMaterial({ map: tex.armasSign, emissive: 0x450a0a, emissiveIntensity: 0.55 }),
       posto: new THREE.MeshStandardMaterial({ map: tex.postoSign, roughness: 0.5, emissive: 0x3b2a08, emissiveIntensity: 0.4 }),
     };
     var awningColors = [0xa83232, 0x2a6041, 0x294b7a, 0xb87314, 0x9d174d];
@@ -781,50 +789,151 @@
     var activeHomes = [];
 
     // === 3. Reusable Builders (Multi-Shape Houses, Tall Towers, POIs, Power Lines, Ramps) ===
+    function addHollowRoomWalls(g, colArr, doorArr, opts) {
+      var w = opts.w, d = opts.d, h = opts.h, wt = opts.wallThick || 0.24;
+      var cx = opts.cx, cz = opts.cz, rotY = opts.rotY || 0;
+      var doorW = opts.doorW || 1.6, doorH = opts.doorH || 2.15;
+      var wallMat = opts.wallMat, floorMat = opts.floorMat, doorMat = opts.doorMat;
+      var doorOffX = opts.doorOffX || 0;
+
+      // Interior floor & warm ceiling
+      addMeshBox(g, w - 0.1, 0.08, d - 0.1, floorMat || shopFloorMat, 0, 0.04, 0, false);
+      // Back, Left, Right walls
+      addMeshBox(g, w, h, wt, wallMat, 0, h / 2, -d / 2 + wt / 2, false);
+      addMeshBox(g, wt, h, d, wallMat, -w / 2 + wt / 2, h / 2, 0, false);
+      addMeshBox(g, wt, h, d, wallMat, w / 2 - wt / 2, h / 2, 0, false);
+
+      // Front wall split around doorway opening (local +Z)
+      var leftSpan = (w / 2 + doorOffX) - doorW / 2;
+      var rightSpan = (w / 2 - doorOffX) - doorW / 2;
+      if (leftSpan > 0.15) {
+        addMeshBox(g, leftSpan, h, wt, wallMat, -w / 2 + leftSpan / 2, h / 2, d / 2 - wt / 2, false);
+      }
+      if (rightSpan > 0.15) {
+        addMeshBox(g, rightSpan, h, wt, wallMat, w / 2 - rightSpan / 2, h / 2, d / 2 - wt / 2, false);
+      }
+      // Header transom above door
+      if (h > doorH + 0.1) {
+        addMeshBox(g, doorW + 0.08, h - doorH, wt, wallMat, doorOffX, doorH + (h - doorH) / 2, d / 2 - wt / 2, false);
+      }
+      // Door frame trim
+      var trimM = steelMat;
+      addMeshBox(g, 0.09, doorH, wt + 0.08, trimM, doorOffX - doorW / 2, doorH / 2, d / 2 - wt / 2, false);
+      addMeshBox(g, 0.09, doorH, wt + 0.08, trimM, doorOffX + doorW / 2, doorH / 2, d / 2 - wt / 2, false);
+      addMeshBox(g, doorW + 0.18, 0.09, wt + 0.08, trimM, doorOffX, doorH, d / 2 - wt / 2, false);
+
+      // Real swinging 3D Door pivoted on left jamb!
+      var doorPivot = new THREE.Group();
+      doorPivot.position.set(doorOffX - doorW / 2 + 0.04, 0.08, d / 2 - wt / 2);
+      var leafW = Math.min(doorW - 0.12, 1.48);
+      var leaf = new THREE.Mesh(
+        new THREE.BoxGeometry(leafW, doorH - 0.12, 0.07),
+        doorMat || woodMat
+      );
+      leaf.position.set(leafW / 2, (doorH - 0.12) / 2, 0);
+      doorPivot.add(leaf);
+      var knob = new THREE.Mesh(new THREE.SphereGeometry(0.055, 8, 6), amberTrimMat);
+      knob.position.set(leafW - 0.14, 1.0, 0.06);
+      doorPivot.add(knob);
+      var knobIn = new THREE.Mesh(new THREE.SphereGeometry(0.055, 8, 6), amberTrimMat);
+      knobIn.position.set(leafW - 0.14, 1.0, -0.06);
+      doorPivot.add(knobIn);
+      g.add(doorPivot);
+
+      // Thin solid wall colliders (rotated accurately, doorway left 100% open!)
+      var cR = Math.cos(rotY), sR = Math.sin(rotY);
+      function toW(lx, lz) {
+        return { x: cx + lx * cR + lz * sR, z: cz - lx * sR + lz * cR };
+      }
+      function addWCol(lx, lz, bw, bd) {
+        var wp = toW(lx, lz);
+        var rw = Math.abs(sR) > 0.5 ? bd : bw;
+        var rd = Math.abs(sR) > 0.5 ? bw : bd;
+        addColTo(colArr, wp.x, wp.z, rw, rd, 0.14 + h);
+      }
+      addWCol(0, -d / 2 + wt / 2, w, 0.34);
+      addWCol(-w / 2 + wt / 2, 0, 0.34, d);
+      addWCol(w / 2 - wt / 2, 0, 0.34, d);
+      if (leftSpan > 0.2) addWCol(-w / 2 + leftSpan / 2, d / 2 - wt / 2, leftSpan, 0.34);
+      if (rightSpan > 0.2) addWCol(w / 2 - rightSpan / 2, d / 2 - wt / 2, rightSpan, 0.34);
+
+      var dw = toW(doorOffX, d / 2 + 0.1);
+      var iw = toW(doorOffX, -0.6);
+      var ow = toW(doorOffX, d / 2 + 1.9);
+      var dObj = {
+        kind: opts.kind || 'door',
+        pivot: doorPivot,
+        angle: 0,
+        target: 0,
+        x: dw.x, z: dw.z,
+        insideX: iw.x, insideZ: iw.z,
+        outsideX: ow.x, outsideZ: ow.z,
+        openSign: opts.openSign || -1,
+      };
+      if (doorArr) doorArr.push(dObj);
+      else homeDoors.push(dObj);
+      homeInteriors.push({
+        kind: opts.kind || 'room',
+        cx: cx, cz: cz, rotY: rotY,
+        cosR: Math.cos(rotY), sinR: Math.sin(rotY),
+        hw: w / 2 - wt, hd: d / 2 - wt,
+        floorY: 0.14, ceilY: 0.14 + h,
+      });
+      return dObj;
+    }
+
     function buildHouseInto(parent, colArr, cx, cz, w, d, h, rotY, mIdx, shape) {
       var g = new THREE.Group();
       g.position.set(cx, 0.14, cz);
       g.rotation.y = rotY || 0;
       var style = shape != null ? shape % 3 : mIdx % 3;
       var mat = wallMats[mIdx % wallMats.length];
+      var roomH = style === 1 ? h + 2.5 : h;
+      var houseFloorMat = getStdMat(0xd6c7b2, 0.80, 0.04);
+
+      // Walkable hollow house with real swinging front door!
+      addHollowRoomWalls(g, colArr, null, {
+        kind: 'casa', cx: cx, cz: cz, rotY: rotY || 0,
+        w: w, d: d, h: roomH, wallThick: 0.24, doorW: 1.55, doorH: 2.15,
+        wallMat: mat, floorMat: houseFloorMat, doorMat: woodMat, doorOffX: 0,
+      });
+
+      // Cozy furnished interior (rug, sofa, TV stand, bed) visible & walkable!
+      var rugMat = getStdMat(mIdx % 2 === 0 ? 0x991b1b : 0x1d4ed8, 0.92, 0.02);
+      var sofaMat = getStdMat(mIdx % 2 === 0 ? 0x3f3f46 : 0x7c2d12, 0.86, 0.04);
+      var bedMat = getStdMat(0x2563eb, 0.84, 0.02);
+      addMeshBox(g, 2.2, 0.03, 1.5, rugMat, -0.6, 0.10, 0.2, false);
+      addMeshBox(g, 1.9, 0.55, 0.72, sofaMat, -1.65, 0.34, -0.95, false);
+      addMeshBox(g, 1.2, 0.62, 0.38, woodMat, -1.65, 0.38, 1.25, false);
+      addMeshBox(g, 1.35, 0.48, 2.05, bedMat, 1.75, 0.32, -1.15, false);
+      addMeshBox(g, 1.25, 0.14, 0.42, getStdMat(0xf8fafc, 0.9, 0), 1.75, 0.60, -1.88, false);
+      // Warm interior ceiling slab & light fixture
+      addMeshBox(g, w + 0.22, 0.22, d + 0.22, curbMat, 0, roomH + 0.10, 0, false);
+      addMeshBox(g, 0.45, 0.08, 0.45, new THREE.MeshBasicMaterial({ color: 0xffe4a0 }), 0, roomH - 0.05, 0, false);
 
       if (style === 1) {
-        var h2 = h + 2.5;
-        addMeshBox(g, w, h2, d, mat, 0, h2 / 2, 0);
-        addMeshBox(g, w + 0.35, 0.24, d + 0.35, curbMat, 0, h2 + 0.12, 0, false);
-        addMeshBox(g, w * 0.72, 0.16, 1.15, curbMat, 0, h2 * 0.50, d / 2 + 0.55, false);
-        addMeshBox(g, w * 0.72, 0.72, 0.08, steelMat, 0, h2 * 0.50 + 0.44, d / 2 + 1.08, false);
+        addMeshBox(g, w * 0.72, 0.16, 1.15, curbMat, 0, roomH * 0.50, d / 2 + 0.55, false);
+        addMeshBox(g, w * 0.72, 0.72, 0.08, steelMat, 0, roomH * 0.50 + 0.44, d / 2 + 1.08, false);
         var tank = new THREE.Mesh(unitCylGeo, waterTankMat);
         tank.scale.set(0.60, 0.95, 0.60);
-        tank.position.set(w * 0.24, h2 + 0.7, -d * 0.18); g.add(tank);
-        for (var wy = 0; wy < 2; wy++) {
-          for (var wx2 = -w * 0.28; wx2 <= w * 0.28; wx2 += w * 0.56) {
-            addMeshBox(g, 1.2, 0.95, 0.08, winMat, wx2, wy === 0 ? 1.8 : h2 * 0.72, d / 2 + 0.03, false);
-          }
+        tank.position.set(w * 0.24, roomH + 0.7, -d * 0.18); g.add(tank);
+        for (var wx2 = -w * 0.28; wx2 <= w * 0.28; wx2 += w * 0.56) {
+          addMeshBox(g, 1.2, 0.95, 0.08, winMat, wx2, roomH * 0.72, d / 2 + 0.03, false);
         }
       } else if (style === 2) {
-        addMeshBox(g, w, h, d, mat, 0, h / 2, 0);
-        addMeshBox(g, w + 0.25, 0.55, d + 0.25, curbMat, 0, h + 0.22, 0, false);
-        addMeshBox(g, w * 0.48, h * 0.76, d * 0.65, wallMats[(mIdx + 3) % wallMats.length], -w * 0.26, h * 0.38, d * 0.18);
         addMeshBox(g, w * 0.55, 0.12, 1.3, steelMat, w * 0.2, 2.35, d / 2 + 0.58, false);
-        addMeshBox(g, w * 0.42, 1.15, 0.08, winMat, w * 0.18, h * 0.55, d / 2 + 0.03, false);
+        addMeshBox(g, w * 0.42, 1.15, 0.08, winMat, w * 0.18, roomH * 0.62, d / 2 + 0.03, false);
       } else {
-        addMeshBox(g, w, h, d, mat, 0, h / 2, 0);
         var roof = new THREE.Mesh(unitConeGeo, roofMat);
         var rBase = Math.max(w, d) * 0.78;
-        roof.position.y = h + 1.1; roof.rotation.y = Math.PI / 4;
+        roof.position.y = roomH + 1.1; roof.rotation.y = Math.PI / 4;
         roof.scale.set(rBase * (w / Math.max(w, d)) * 1.05, 2.2, rBase * (d / Math.max(w, d)) * 1.05);
         roof.castShadow = true; g.add(roof);
-        for (var wx = -w * 0.28; wx <= w * 0.28; wx += w * 0.56) {
-          addMeshBox(g, 1.25, 1.0, 0.08, winMat, wx, h * 0.58, d / 2 + 0.02, false);
+        for (var wx = -w * 0.30; wx <= w * 0.30; wx += w * 0.60) {
+          addMeshBox(g, 1.05, 0.95, 0.08, winMat, wx, roomH * 0.58, d / 2 + 0.02, false);
         }
       }
-      addMeshBox(g, 1.05, 2.0, 0.08, woodMat, 0, 1.0, d / 2 + 0.02, false);
       parent.add(g);
-
-      var cw = Math.abs(Math.sin(rotY || 0)) > 0.5 ? d : w;
-      var cd = Math.abs(Math.sin(rotY || 0)) > 0.5 ? w : d;
-      addColTo(colArr, cx, cz, cw + 0.35, cd + 0.35, 0.14 + h);
     }
 
     function buildTallBuildingInto(parent, colArr, cx, cz, w, d, h, mIdx) {
@@ -872,13 +981,61 @@
         return;
       }
 
-      var bodyColor = kind === 'mercado' ? wallMats[7] : kind === 'banco' ? wallMats[2] : wallMats[6];
-      var trimColor = kind === 'mercado' ? 0x16a34a : kind === 'banco' ? 0x0ea5e9 : 0xdb2777;
+      var bodyColor = kind === 'mercado' ? wallMats[7] : kind === 'banco' ? wallMats[2] : kind === 'armas' ? wallMats[0] : wallMats[6];
+      var trimColor = kind === 'mercado' ? 0x16a34a : kind === 'banco' ? 0x0ea5e9 : kind === 'armas' ? 0xdc2626 : 0xdb2777;
       var trimMat = getStdMat(trimColor, 0.52, 0.05);
 
-      addMeshBox(g, w, h, d, bodyColor, 0, h / 2, 0);
+      var glassDoorMat = new THREE.MeshStandardMaterial({
+        color: 0xbae6fd, roughness: 0.14, metalness: 0.35, transparent: true, opacity: 0.45,
+      });
+      var shopFloorTile = getStdMat(kind === 'roupas' ? 0xd4b483 : kind === 'banco' ? 0xe2e8f0 : 0xd6d3d1, 0.62, 0.08);
+      var doorRec = addHollowRoomWalls(g, colArr, null, {
+        kind: kind, cx: cx, cz: cz, rotY: rotY || 0,
+        w: w, d: d, h: h, wallThick: 0.26, doorW: 2.05, doorH: 2.28,
+        wallMat: bodyColor, floorMat: shopFloorTile, doorMat: glassDoorMat, doorOffX: 0,
+      });
+      // Roof slab & ceiling glow
       addMeshBox(g, w + 0.25, 0.65, d + 0.25, trimMat, 0, h + 0.28, 0, false);
-      addMeshBox(g, w * 0.68, 2.25, 0.08, winMat, 0, 1.35, d / 2 + 0.04, false);
+      addMeshBox(g, w * 0.55, 0.08, 0.55, new THREE.MeshBasicMaterial({ color: 0xfff3c4 }), 0, h - 0.06, 0, false);
+
+      // Rich interior props per shop type!
+      var counterMat = getStdMat(0x57534e, 0.55, 0.15);
+      var regMat = getStdMat(0x18181b, 0.45, 0.45);
+      if (kind === 'mercado') {
+        // Refrigerated aisles & branded product gondolas (Coca-Cola, Guaraná, Arroz Tio João, Doritos, Lacta, Oreo, Crystal, Red Bull)
+        addMeshBox(g, 3.8, 1.5, 0.65, getStdMat(0x16a34a, 0.6, 0.05), -2.2, 0.78, -1.9, false);
+        addMeshBox(g, 3.4, 0.42, 0.58, new THREE.MeshBasicMaterial({ color: 0xfef08a }), -2.2, 1.32, -1.9, false);
+        var mkColors = [0xdc2626, 0x16a34a, 0xf59e0b, 0x2563eb, 0xe11d48, 0x38bdf8, 0x0ea5e9];
+        for (var mi = 0; mi < 7; mi++) {
+          var mxP = -3.7 + mi * 0.50;
+          addMeshBox(g, 0.34, 0.34, 0.16, new THREE.MeshBasicMaterial({ color: mkColors[mi] }), mxP, 1.66, -1.52, false);
+          addMeshBox(g, 0.34, 0.34, 0.16, new THREE.MeshBasicMaterial({ color: mkColors[(mi + 2) % 7] }), mxP, 1.18, -1.52, false);
+        }
+        addMeshBox(g, 3.0, 1.18, 0.66, getStdMat(0x334155, 0.58, 0.15), -2.0, 0.62, 0.7, false);
+        addMeshBox(g, 0.56, 0.32, 0.42, getStdMat(0xdc2626, 0.5, 0.1), -2.9, 1.36, 0.7, false);
+        addMeshBox(g, 0.56, 0.32, 0.42, getStdMat(0x16a34a, 0.5, 0.1), -2.1, 1.36, 0.7, false);
+        addMeshBox(g, 0.56, 0.32, 0.42, getStdMat(0xf97316, 0.5, 0.1), -1.3, 1.36, 0.7, false);
+        addMeshBox(g, 2.8, 1.0, 0.72, counterMat, 2.4, 0.52, -0.4, false);
+        addMeshBox(g, 0.55, 0.36, 0.42, regMat, 2.2, 1.18, -0.4, false);
+      } else if (kind === 'banco') {
+        addMeshBox(g, w - 2.4, 1.05, 0.78, getStdMat(0x0369a1, 0.48, 0.18), 0, 0.55, -1.5, false);
+        addMeshBox(g, w - 2.4, 0.08, 0.84, amberTrimMat, 0, 1.08, -1.5, false);
+        addMeshBox(g, 2.2, 0.45, 0.55, woodMat, -2.2, 0.28, 1.2, false);
+      } else if (kind === 'roupas') {
+        // Branded clothing racks (Nike, Adidas, Puma, Lacoste, Tommy, Reserva)
+        addMeshBox(g, 3.4, 1.38, 0.44, getStdMat(0xdb2777, 0.72, 0.05), -1.8, 0.72, -1.65, false);
+        var clColors = [0x111827, 0x2563eb, 0x16a34a, 0xe11d48, 0xf59e0b, 0xf8fafc];
+        for (var rci = 0; rci < 6; rci++) {
+          addMeshBox(g, 0.38, 0.62, 0.30, getStdMat(clColors[rci], 0.65, 0.05), -3.0 + rci * 0.48, 1.15, -1.55, false);
+        }
+        addMeshBox(g, 2.6, 0.96, 0.68, counterMat, 2.0, 0.50, -0.8, false);
+        addMeshBox(g, 0.52, 0.32, 0.38, regMat, 2.0, 1.14, -0.8, false);
+      } else if (kind === 'armas') {
+        addMeshBox(g, 3.6, 1.65, 0.35, getStdMat(0x3f2e22, 0.75, 0.1), 0, 0.88, -d / 2 + 0.55, false);
+        addMeshBox(g, 3.2, 0.98, 0.72, counterMat, 0, 0.50, -0.4, false);
+        addMeshBox(g, 0.55, 0.32, 0.4, regMat, 1.0, 1.14, -0.4, false);
+      }
+
       if (kind === 'banco') {
         for (var colX = -w * 0.36; colX <= w * 0.36; colX += w * 0.72) {
           addMeshBox(g, 0.48, h, 0.48, wallMats[7], colX, h / 2, d / 2 + 0.34);
@@ -892,15 +1049,14 @@
       signM.position.set(0, h + 1.25, d / 2 + 0.12); g.add(signM);
       parent.add(g);
 
-      var cw = Math.abs(Math.sin(rotY || 0)) > 0.5 ? d : w;
-      var cd = Math.abs(Math.sin(rotY || 0)) > 0.5 ? w : d;
-      addColTo(colArr, cx, cz, cw + 0.35, cd + 0.35, 0.14 + h + 0.5);
-      var doorX = cx + Math.sin(rotY || 0) * (d / 2 + 2.2);
-      var doorZ = cz + Math.cos(rotY || 0) * (d / 2 + 2.2);
+      var doorX = cx + Math.sin(rotY || 0) * (d / 2 + 1.2);
+      var doorZ = cz + Math.cos(rotY || 0) * (d / 2 + 1.2);
       poiArr.push({
         kind: kind,
-        label: kind === 'mercado' ? 'Mercado' : kind === 'banco' ? 'Banco' : 'Loja de Roupas',
-        x: doorX, z: doorZ, r: 4.5,
+        label: kind === 'mercado' ? 'Mercado' : kind === 'banco' ? 'Banco' : kind === 'armas' ? 'Loja de Armas' : 'Loja de Roupas',
+        x: doorX, z: doorZ, r: 5.5,
+        insideX: doorRec.insideX, insideZ: doorRec.insideZ,
+        counterX: cx, counterZ: cz,
       });
     }
 
@@ -1061,11 +1217,25 @@
       // Small concrete stepping path from gate to front door
       addMeshBox(g, 1.4, 0.06, 4.4, curbMat, 0, 0.035, 2.9, false);
 
-      // Compact pool inside front-right side of yard (~55% of houses)
+      // Swimmable recessed pool inside front-right side of yard (~55% of houses)
       var pLocalX = 3.6, pLocalZ = 2.45;
       if (hasPool) {
-        addMeshBox(g, 4.0, 0.16, 2.75, poolTileMat, pLocalX, 0.08, pLocalZ, false);
-        addMeshBox(g, 3.4, 0.18, 2.15, poolWaterMat, pLocalX, 0.085, pLocalZ, false);
+        var deepPoolMat = getStdMat(0x0c4a6e, 0.55, 0.1);
+        var swimWaterMat = new THREE.MeshStandardMaterial({
+          color: 0x06b6d4, roughness: 0.12, metalness: 0.25, transparent: true, opacity: 0.72,
+        });
+        // Deep basin floor + 4 raised pale tile coping rims
+        addMeshBox(g, 3.5, 0.06, 2.25, deepPoolMat, pLocalX, 0.03, pLocalZ, false);
+        addMeshBox(g, 4.15, 0.22, 0.34, poolTileMat, pLocalX, 0.11, pLocalZ - 1.25, false);
+        addMeshBox(g, 4.15, 0.22, 0.34, poolTileMat, pLocalX, 0.11, pLocalZ + 1.25, false);
+        addMeshBox(g, 0.34, 0.22, 2.84, poolTileMat, pLocalX - 1.90, 0.11, pLocalZ, false);
+        addMeshBox(g, 0.34, 0.22, 2.84, poolTileMat, pLocalX + 1.90, 0.11, pLocalZ, false);
+        // Crystal translucent water surface (walk right inside!)
+        addMeshBox(g, 3.48, 0.12, 2.18, swimWaterMat, pLocalX, 0.14, pLocalZ, false);
+        // Chrome pool ladder on edge
+        addMeshBox(g, 0.05, 0.42, 0.05, steelMat, pLocalX - 1.62, 0.28, pLocalZ - 0.30, false);
+        addMeshBox(g, 0.05, 0.42, 0.05, steelMat, pLocalX - 1.62, 0.28, pLocalZ + 0.30, false);
+        addMeshBox(g, 0.05, 0.05, 0.62, steelMat, pLocalX - 1.62, 0.48, pLocalZ, false);
       }
       parent.add(g);
 
@@ -1106,14 +1276,24 @@
       if (homesArr) {
         var yardP = toW(-1.2, 2.8);
         var porchP = toW(0, 0.95);
+        var insideHP = toW(0, -2.55);
         var gateP = toW(0, yardD / 2 + 1.35);
-        var poolP = toW(pLocalX, pLocalZ - 1.75);
+        var poolP = toW(pLocalX, pLocalZ);
         var treeP = toW(-2.7, 2.15);
+        if (hasPool) {
+          homePools.push({
+            id: Math.round(cx) + '_' + Math.round(cz),
+            x: poolP.x, z: poolP.z,
+            cosR: Math.cos(rotY || 0), sinR: Math.sin(rotY || 0),
+            hw: 1.72, hd: 1.08, waterY: 0.24,
+          });
+        }
         homesArr.push({
           id: Math.round(cx) + '_' + Math.round(cz),
           x: cx, z: cz, rotY: rotY || 0, hasPool: !!hasPool,
           yardX: yardP.x, yardZ: yardP.z,
           porchX: porchP.x, porchZ: porchP.z,
+          insideX: insideHP.x, insideZ: insideHP.z,
           gateX: gateP.x, gateZ: gateP.z,
           poolX: poolP.x, poolZ: poolP.z,
           treeX: treeP.x, treeZ: treeP.z,
@@ -1174,9 +1354,83 @@
       addMeshBox(parent, 0.55, 1.55, 0.48, getStdMat(0x1d4e89, 0.48, 0), ox + 6.9, 0.90, oz - 2.8);
       addMeshBox(parent, 0.42, 0.34, 0.52, getStdMat(0xf2b705, 0.4, 0), ox + 6.9, 1.32, oz - 2.8, false);
       addColTo(colArr, ox + 6.9, oz - 2.8, 0.65, 0.6, 1.68);
-      addMeshBox(parent, 10.6, 3.5, 4.8, wallMats[0], ox, 1.75, oz - 7.4);
-      addMeshBox(parent, 11.2, 0.24, 5.4, canopyMat, ox, 3.62, oz - 7.4, false);
-      addColTo(colArr, ox, oz - 7.4, 10.8, 5.0, 3.74);
+      // Walk-in Loja de Conveniência do Posto Sol (Monster Energy coolers, snacks, counter & cashier!)
+      var convZ = oz - 7.4;
+      var convGroup = new THREE.Group();
+      convGroup.position.set(ox, 0.14, convZ);
+      var convFloor = getStdMat(0xe5e7eb, 0.45, 0.12);
+      var convGlassDoor = new THREE.MeshStandardMaterial({
+        color: 0xbae6fd, roughness: 0.10, metalness: 0.35, transparent: true, opacity: 0.42,
+      });
+      var convDoor = addHollowRoomWalls(convGroup, colArr, null, {
+        kind: 'conveniencia', cx: ox, cz: convZ, rotY: 0,
+        w: 10.6, d: 4.8, h: 3.5, wallThick: 0.24, doorW: 2.3, doorH: 2.35,
+        wallMat: wallMats[0], floorMat: convFloor, doorMat: convGlassDoor, doorOffX: -0.6,
+      });
+      addMeshBox(convGroup, 11.2, 0.24, 5.4, canopyMat, 0, 3.62, 0, false);
+      addMeshBox(convGroup, 11.25, 0.16, 5.45, amberTrimMat, 0, 3.44, 0, false);
+      addMeshBox(convGroup, 4.6, 0.08, 0.75, new THREE.MeshBasicMaterial({ color: 0xffffff }), 0, 3.38, 0, false);
+
+      // Glowing CONVENIÊNCIA sign over the entrance!
+      var cvCanvas = document.createElement('canvas');
+      cvCanvas.width = 512; cvCanvas.height = 112;
+      var cvCtx = cvCanvas.getContext('2d');
+      cvCtx.fillStyle = '#0f172a'; cvCtx.fillRect(0, 0, 512, 112);
+      cvCtx.strokeStyle = '#84cc16'; cvCtx.lineWidth = 8; cvCtx.strokeRect(4, 4, 504, 104);
+      cvCtx.fillStyle = '#facc15'; cvCtx.font = 'bold 42px sans-serif'; cvCtx.textAlign = 'center';
+      cvCtx.fillText('CONVENIÊNCIA', 256, 54);
+      cvCtx.fillStyle = '#84cc16'; cvCtx.font = 'bold 22px sans-serif';
+      cvCtx.fillText('MONSTER · LANCHES · BEBIDAS', 256, 88);
+      var cvTex = new THREE.CanvasTexture(cvCanvas); cvTex.colorSpace = THREE.SRGBColorSpace;
+      var cvSign = new THREE.Mesh(unitPlaneGeo, new THREE.MeshBasicMaterial({ map: cvTex }));
+      cvSign.scale.set(6.4, 1.25, 1);
+      cvSign.position.set(0, 4.18, 2.75);
+      convGroup.add(cvSign);
+
+      // Glass Drink Coolers along back wall stocked with MONSTER Energy (neon green/black), water & soda!
+      var coolerBody = getStdMat(0x1f2937, 0.42, 0.45);
+      var monsterMat = new THREE.MeshBasicMaterial({ color: 0x84cc16 });
+      var waterCanMat = new THREE.MeshBasicMaterial({ color: 0x38bdf8 });
+      var sodaCanMat = new THREE.MeshBasicMaterial({ color: 0xef4444 });
+      var coffeeMat = new THREE.MeshBasicMaterial({ color: 0xd97706 });
+      addMeshBox(convGroup, 4.8, 2.25, 0.65, coolerBody, -2.1, 1.15, -1.92, false);
+      // Glowing Monster Energy shelves + drinks
+      for (var ci = 0; ci < 8; ci++) {
+        var cxCan = -4.1 + ci * 0.56;
+        var rowM = ci < 3 ? monsterMat : ci < 5 ? waterCanMat : ci < 7 ? sodaCanMat : coffeeMat;
+        addMeshBox(convGroup, 0.36, 0.36, 0.14, rowM, cxCan, 1.72, -1.56, false);
+        addMeshBox(convGroup, 0.36, 0.36, 0.14, rowM, cxCan, 1.22, -1.56, false);
+        addMeshBox(convGroup, 0.36, 0.36, 0.14, rowM, cxCan, 0.72, -1.56, false);
+      }
+
+      // Center Snack Gondola (Chips, Chocolate, Motor Oil)
+      addMeshBox(convGroup, 2.6, 1.28, 0.72, getStdMat(0x334155, 0.58, 0.2), -2.0, 0.68, 0.35, false);
+      addMeshBox(convGroup, 0.62, 0.32, 0.44, getStdMat(0xf59e0b, 0.5, 0.1), -2.8, 1.44, 0.35, false);
+      addMeshBox(convGroup, 0.62, 0.32, 0.44, getStdMat(0x84cc16, 0.4, 0.2), -2.0, 1.44, 0.35, false);
+      addMeshBox(convGroup, 0.62, 0.32, 0.44, getStdMat(0xdc2626, 0.45, 0.1), -1.2, 1.44, 0.35, false);
+
+      // Checkout Counter + Cash Register + Card Terminal (right side inside store)
+      var ckCounterMat = getStdMat(0x475569, 0.50, 0.18);
+      addMeshBox(convGroup, 2.6, 1.02, 0.78, ckCounterMat, 2.75, 0.54, -0.55, false);
+      addMeshBox(convGroup, 2.66, 0.08, 0.84, amberTrimMat, 2.75, 1.08, -0.55, false);
+      addMeshBox(convGroup, 0.56, 0.38, 0.42, getStdMat(0x18181b, 0.4, 0.5), 2.35, 1.26, -0.55, false);
+      addMeshBox(convGroup, 0.24, 0.10, 0.30, getStdMat(0x0ea5e9, 0.4, 0.3), 3.15, 1.14, -0.45, false);
+
+      parent.add(convGroup);
+      if (!convenienceStoreInfo) convenienceStoreInfo = {
+        x: ox, z: convZ,
+        doorX: convDoor.x, doorZ: convDoor.z,
+        insideX: ox - 1.6, insideZ: convZ + 0.4,
+        coolerX: ox - 2.6, coolerZ: convZ - 0.8,
+        counterX: ox + 2.75, counterZ: convZ + 0.35,
+        cashierX: ox + 2.75, cashierZ: convZ - 1.45,
+      };
+      if (Math.abs(ox - 26) < 2) homePois.push({
+        kind: 'conveniencia',
+        label: 'Conveniência',
+        x: ox + 0.6, z: convZ + 1.2, r: 5.6,
+        counterX: ox + 2.75, counterZ: convZ + 0.35,
+      });
     }
 
     // === 4. Home Chunk (0,0) Landmark: Open Oficina Mecânica + Posto Sol ===
@@ -1249,15 +1503,86 @@
     buildPoiBuildingInto(homeGroup, staticColliders, homePois, 'mercado', 6.2, 18.8, 10.2, 8.4, 4.1, Math.PI);
     buildPoiBuildingInto(homeGroup, staticColliders, homePois, 'banco', 18.2, 18.8, 9.6, 8.2, 5.2, Math.PI);
     buildPoiBuildingInto(homeGroup, staticColliders, homePois, 'roupas', 29.2, 18.8, 8.4, 8.0, 4.0, Math.PI);
+    // Loja de Armas (Gun Shop) right between Oficina and Posto Sol, facing main avenue!
+    buildPoiBuildingInto(homeGroup, staticColliders, homePois, 'armas', 13.35, -12.0, 7.6, 7.4, 4.2, 0);
 
     // Home chunk POIs for minimap
     homePois.push({ kind: 'oficina', label: 'Oficina', x: zones.shop.x, z: zones.shop.z, r: 9.0 });
     homePois.push({ kind: 'posto', label: 'Posto Sol', x: zones.pump.x, z: zones.pump.z, r: 6.0 });
 
+    // === 4A. Real 3D Pontos de Ônibus (Bus Stops) along the main avenue ===
+    var busStops = [
+      { id: 'stop_w_eb',       label: 'Ponto Oeste',   x: -42, z: 10.6, laneZ:  5.4, curbZ:  6.4, dir:  1, doorZ:  8.5, rotY: 0 },
+      { id: 'stop_oficina_eb', label: 'Ponto Oficina', x:   4, z: 10.6, laneZ:  5.4, curbZ:  6.4, dir:  1, doorZ:  8.5, rotY: 0 },
+      { id: 'stop_praia_eb',   label: 'Ponto Praia',   x:  76, z: 10.6, laneZ:  5.4, curbZ:  6.4, dir:  1, doorZ:  8.5, rotY: 0 },
+      { id: 'stop_praia_wb',   label: 'Ponto Leste',   x:  62, z: -6.6, laneZ: -1.4, curbZ: -2.4, dir: -1, doorZ: -4.5, rotY: Math.PI },
+      { id: 'stop_oficina_wb', label: 'Ponto Centro',  x: -11, z: -6.6, laneZ: -1.4, curbZ: -2.4, dir: -1, doorZ: -4.5, rotY: Math.PI },
+    ];
+    (function buildBusStopShelters() {
+      var metalMat = getStdMat(0x1f2937, 0.42, 0.72);
+      var roofMat = getStdMat(0x0284c7, 0.36, 0.35);
+      var woodMat = getStdMat(0x92400e, 0.80, 0.04);
+      var yellowCurbMat = getStdMat(0xfacc15, 0.72, 0.04);
+      var glassBackMat = new THREE.MeshStandardMaterial({
+        color: 0xbae6fd, roughness: 0.14, metalness: 0.25, transparent: true, opacity: 0.36,
+      });
+      var signCanvas = document.createElement('canvas');
+      signCanvas.width = 128; signCanvas.height = 128;
+      var sc = signCanvas.getContext('2d');
+      sc.fillStyle = '#0284c7'; sc.fillRect(0, 0, 128, 128);
+      sc.strokeStyle = '#facc15'; sc.lineWidth = 8; sc.strokeRect(6, 6, 116, 116);
+      sc.fillStyle = '#ffffff'; sc.font = 'bold 24px sans-serif'; sc.textAlign = 'center';
+      sc.fillText('BUS', 64, 52);
+      sc.font = 'bold 18px sans-serif'; sc.fillStyle = '#fde047';
+      sc.fillText('PONTO', 64, 88);
+      var busSignTex = new THREE.CanvasTexture(signCanvas);
+      busSignTex.colorSpace = THREE.SRGBColorSpace;
+      var busSignMat = new THREE.MeshBasicMaterial({ map: busSignTex });
+
+      for (var i = 0; i < busStops.length; i++) {
+        var bs = busStops[i];
+        var sg = new THREE.Group();
+        sg.position.set(bs.x, 0.14, bs.z);
+        sg.rotation.y = bs.rotY;
+
+        // Steel posts
+        var postGeo = new THREE.BoxGeometry(0.11, 2.35, 0.11);
+        [-1.85, 1.85].forEach(function (px) {
+          var p = new THREE.Mesh(postGeo, metalMat);
+          p.position.set(px, 1.175, 0.65); p.castShadow = true; sg.add(p);
+        });
+        // Shelter roof canopy
+        var roof = new THREE.Mesh(new THREE.BoxGeometry(4.15, 0.12, 1.85), roofMat);
+        roof.position.set(0, 2.38, 0.05); roof.castShadow = true; sg.add(roof);
+        // Back tinted glass windbreak
+        var glass = new THREE.Mesh(new THREE.BoxGeometry(3.62, 1.75, 0.06), glassBackMat);
+        glass.position.set(0, 1.12, 0.64); sg.add(glass);
+        // Wooden waiting bench
+        var bench = new THREE.Mesh(new THREE.BoxGeometry(2.65, 0.09, 0.44), woodMat);
+        bench.position.set(0, 0.50, 0.30); bench.castShadow = true; sg.add(bench);
+        [-1.05, 1.05].forEach(function (bx) {
+          var leg = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.50, 0.36), metalMat);
+          leg.position.set(bx, 0.25, 0.30); sg.add(leg);
+        });
+        // Vertical bus stop pole & sign
+        var pole = new THREE.Mesh(new THREE.CylinderGeometry(0.045, 0.045, 2.85, 8), metalMat);
+        pole.position.set(2.35, 1.425, -0.35); sg.add(pole);
+        var sign = new THREE.Mesh(new THREE.BoxGeometry(0.56, 0.56, 0.06), busSignMat);
+        sign.position.set(2.35, 2.68, -0.35); sg.add(sign);
+
+        // Yellow curb stripe right along road edge (local -Z faces road!)
+        var curb = new THREE.Mesh(new THREE.BoxGeometry(6.8, 0.06, 0.28), yellowCurbMat);
+        curb.position.set(0, 0.01, -1.62); sg.add(curb);
+
+        homeGroup.add(sg);
+        addStaticCol(bs.x, bs.z + (bs.dir > 0 ? 0.65 : -0.65), 3.9, 0.5, 2.4);
+      }
+    })();
+
     // Fun Stunt Launch Ramps right on main avenues (drive fast up them to FLY!)
     var staticRamps = [];
-    buildRampInto(homeGroup, staticRamps, 14.0, 5.2, 1, 0, 3.6, 6.6, 1.9);
-    buildRampInto(homeGroup, staticRamps, -22.0, -14.0, 0, -1, 3.6, 6.6, 1.9);
+    // Street stunt ramp removed
+    // Street stunt ramp removed
 
     // Strictly OFF-ROAD trees (mix of larger shade trees & fruit trees!) for chunk (0,0)
     buildTreeInto(homeGroup, staticColliders, -11.6, -19.0, 1.65, staticProps);
@@ -1481,7 +1806,7 @@
         var ci = Math.floor((r + r2) * 40);
 
         if (r > 0.68 && (Math.abs(cx) + Math.abs(cz)) >= 1) {
-          buildRampInto(g, ramps, ox + 2, hzA + 3.2, r2 > 0.5 ? 1 : -1, 0, 3.6, 6.6, 2.0);
+          // Street stunt ramp removed
         }
 
         if (r < 0.16 && (Math.abs(cx) + Math.abs(cz)) >= 2) {
@@ -1507,7 +1832,7 @@
           addMeshBox(g, 2.2, 0.48, 0.55, woodMat, padAx - 10, 0.38, padAz + 2.8);
           addColTo(cols, padAx - 10, padAz + 2.8, 2.2, 0.65);
         } else if (r < 0.72) {
-          var pKind = r2 < 0.33 ? 'mercado' : r2 < 0.66 ? 'banco' : 'roupas';
+          var pKind = r2 < 0.25 ? 'mercado' : r2 < 0.50 ? 'banco' : r2 < 0.75 ? 'armas' : 'roupas';
           buildPoiBuildingInto(g, cols, pois, pKind, padAx - 12, padAz - 1.0, 10.5, 8.2, 4.3, 0);
           buildPoiBuildingInto(g, cols, pois, 'garagem', padAx + 2, padAz - 0.5, 8.6, 10.2, 3.8, 0);
           buildHouseWithYardInto(g, cols, homes, padAx + 16.0, padAz - 0.3, 0, ci + 3, ci, r > 0.62);
@@ -1546,7 +1871,13 @@
       extraPumps.length = 0;
       extraAirs.length = 0;
       activeHomes.length = 0;
+      activePools.length = 0;
+      activeDoors.length = 0;
+      activeInteriors.length = 0;
       for (var hi = 0; hi < homeHomes.length; hi++) activeHomes.push(homeHomes[hi]);
+      for (var pi = 0; pi < homePools.length; pi++) activePools.push(homePools[pi]);
+      for (var di = 0; di < homeDoors.length; di++) activeDoors.push(homeDoors[di]);
+      for (var ii = 0; ii < homeInteriors.length; ii++) activeInteriors.push(homeInteriors[ii]);
       for (var k in chunks) {
         if (!Object.prototype.hasOwnProperty.call(chunks, k)) continue;
         var ch = chunks[k];
@@ -1831,20 +2162,11 @@
         if (rz < BRIDGE_Z - maxLat) { rz = BRIDGE_Z - maxLat; st.hit = true; }
         else if (rz > BRIDGE_Z + maxLat) { rz = BRIDGE_Z + maxLat; st.hit = true; }
       } else if (!isOnIslandLand(rx, rz)) {
-        // Gentle deep-water boundary 34m past each city edge (allows walking/driving on sand & shallow surf!)
-        var dShore = nearestShoreDist(rx, rz);
-        var maxOut = BEACH_W + 10;
-        if (dShore > maxOut) {
-          var isC2 = rx > 170;
-          var x1 = isC2 ? 234 - maxOut : -86 - maxOut;
-          var x2 = isC2 ? 298 + maxOut : 106 + maxOut;
-          var z1 = -94 - maxOut;
-          var z2 = 98 + maxOut;
-          if (rx < x1) { rx = x1; st.hit = true; }
-          if (rx > x2) { rx = x2; st.hit = true; }
-          if (rz < z1) { rz = z1; st.hit = true; }
-          if (rz > z2) { rz = z2; st.hit = true; }
-        }
+        // Open ocean! Allow swimming/exploring freely far into the sea (huge plane edge ±440m)
+        if (rx < -420) { rx = -420; st.hit = true; }
+        if (rx > 620) { rx = 620; st.hit = true; }
+        if (rz < -440) { rz = -440; st.hit = true; }
+        if (rz > 440) { rz = 440; st.hit = true; }
       }
 
       res.x = rx; res.z = rz; res.hit = st.hit; res.brokeProp = st.brokeProp;
@@ -1867,10 +2189,10 @@
         if (dx >= 7.0 && dz >= 7.0) return 0.14;
         return 0;
       }
-      // Golden sandy beaches sloping gently into shallow turquoise ocean surf!
+      // Golden sandy beaches sloping gently into shallow turquoise surf, then deep ocean!
       var ds = nearestShoreDist(x, z);
       if (ds <= BEACH_W) return -0.24 * (ds / BEACH_W);
-      return -0.24 - Math.min(0.95, (ds - BEACH_W) * 0.06);
+      return -0.24 - Math.min(4.0, (ds - BEACH_W) * 0.14);
     }
 
     // Returns top surface height if walking/landing on top of any wall, fence, bench, pump, or roof!
@@ -2326,6 +2648,107 @@
       getGasStations: getGasStations,
       getPOIs: getPOIs,
       getHomes: function () { return activeHomes; },
+      getPools: function () { return activePools; },
+      getDoors: function () { return activeDoors; },
+      getConvenienceStore: function () { return convenienceStoreInfo; },
+      WATER_Y: -0.22,
+      isInOcean: function (px, pz) {
+        if (isOnIslandLand(px, pz)) return null;
+        if (px >= BRIDGE_X1 && px <= BRIDGE_X2 && Math.abs(pz - BRIDGE_Z) <= 7.0) return null;
+        var gy = groundY(px, pz);
+        var depth = -0.22 - gy;
+        if (depth <= 0.03) return null;
+        return { waterY: -0.22, depth: depth, groundY: gy };
+      },
+      findInteriorAt: function (px, pz) {
+        for (var i = 0; i < activeInteriors.length; i++) {
+          var rm = activeInteriors[i];
+          var dx = px - rm.cx, dz = pz - rm.cz;
+          var lx = dx * rm.cosR - dz * rm.sinR;
+          var lz = dx * rm.sinR + dz * rm.cosR;
+          if (Math.abs(lx) < rm.hw && Math.abs(lz) < rm.hd) return rm;
+        }
+        return null;
+      },
+      shootProp: function (ox, oz, rx, rz, maxDist, fx, sound) {
+        var bestT = maxDist || 34;
+        var bestHit = null;
+        function checkCols(arr) {
+          for (var i = 0; i < arr.length; i++) {
+            var c = arr[i];
+            if (c.disabled) continue;
+            var dx = c.x - ox, dz = c.z - oz;
+            var proj = dx * rx + dz * rz;
+            if (proj < 0.3 || proj > bestT) continue;
+            var perp = Math.abs(dx * rz - dz * rx);
+            var hitR = c.prop ? (c.prop.kind === 'tree' ? 0.72 : 0.42) : Math.max(c.hw, c.hd);
+            if (perp < hitR) {
+              bestT = proj;
+              bestHit = c;
+            }
+          }
+        }
+        checkCols(staticColliders);
+        for (var k = 0; k < activeChunks.length; k++) {
+          var ch = activeChunks[k];
+          checkCols(ch.cols);
+        }
+        if (!bestHit) return null;
+        var hx = ox + rx * bestT, hz = oz + rz * bestT;
+        var hy = Math.max(0.8, groundY(hx, hz) + 1.15);
+        if (bestHit.prop) {
+          var pr = bestHit.prop;
+          if (pr.kind === 'lamp') {
+            pr.hp = (pr.hp !== undefined ? pr.hp : 60) - 34;
+            if (fx && fx.spawnSparks) fx.spawnSparks(hx, hy, hz, -rx, -rz, 10);
+            if (pr.hp <= 0 && !pr.broken) {
+              triggerPropImpact(pr, hx - rx * 1.5, hz - rz * 1.5, 11.0, fx, sound);
+            }
+          } else if (pr.kind === 'tree') {
+            pr.hp = (pr.hp !== undefined ? pr.hp : 80) - 24;
+            pr.shake = 0.65;
+            pr.fallDirX = rx; pr.fallDirZ = rz;
+            if (fx && fx.spawnSmoke) fx.spawnSmoke(hx, hy, hz, -rx * 0.8, 0.8, -rz * 0.8, 0x4d7c0f, 0.18, 0.55, 0.75, 0.6);
+            if (activePropHits.indexOf(pr) < 0) activePropHits.push(pr);
+            if (pr.hp <= 0 && !pr.broken) {
+              triggerPropImpact(pr, hx - rx * 1.5, hz - rz * 1.5, 12.0, fx, sound);
+            }
+          } else {
+            if (fx && fx.spawnSparks) fx.spawnSparks(hx, hy, hz, -rx, -rz, 6);
+          }
+          return { hit: true, dist: bestT, kind: 'prop', x: hx, z: hz };
+        }
+        if (fx && fx.spawnSmoke) fx.spawnSmoke(hx, hy, hz, -rx * 0.7, 0.4, -rz * 0.7, 0xd6d3d1, 0.12, 0.42, 0.65, 0.45);
+        if (fx && fx.spawnSparks) fx.spawnSparks(hx, hy, hz, -rx, -rz, 4);
+        return { hit: true, dist: bestT, kind: 'wall', x: hx, z: hz };
+      },
+      isInPool: function (px, pz) {
+        for (var i = 0; i < activePools.length; i++) {
+          var pl = activePools[i];
+          var dx = px - pl.x, dz = pz - pl.z;
+          var lx = dx * pl.cosR - dz * pl.sinR;
+          var lz = dx * pl.sinR + dz * pl.cosR;
+          if (Math.abs(lx) < pl.hw && Math.abs(lz) < pl.hd) return pl;
+        }
+        return null;
+      },
+      updateDoors: function (dt, actors) {
+        for (var i = 0; i < activeDoors.length; i++) {
+          var dObj = activeDoors[i];
+          var wantOpen = false;
+          if (actors && actors.length) {
+            for (var a = 0; a < actors.length; a++) {
+              var ac = actors[a];
+              if (!ac) continue;
+              if (Math.hypot(ac.x - dObj.x, ac.z - dObj.z) < 2.6) { wantOpen = true; break; }
+            }
+          }
+          dObj.target = wantOpen ? (dObj.openSign * 1.48) : 0;
+          dObj.angle += (dObj.target - dObj.angle) * Math.min(1, dt * 8.5);
+          dObj.pivot.rotation.y = dObj.angle;
+        }
+      },
+      getBusStops: function () { return busStops; },
       findNearPOI: findNearPOI,
       getChunkCount: function () { return activeChunks.length; },
       getCoastalInfo: function () {

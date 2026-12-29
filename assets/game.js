@@ -52,6 +52,7 @@
   var traffic = window.createTrafficSystem(scene, tex);
 
   var uno = window.createUnoS(scene, tex, -0.8, -3.5, -Math.PI * 0.16);
+  var cockpit = window.createCockpit ? window.createCockpit(scene) : null;
   var glbStatusEl = $('glb-status');
   var glbHideTimer = 0;
   if (glbStatusEl) {
@@ -97,8 +98,13 @@
   var money = 220;
   var msgTimer = 0;
   var camYaw = -0.78;
-  var camPitch = 0.22;
-  var camDist = 6.2;
+  var camPitch = 0.20;
+  var camDist = 3.15;
+  var carCamMode = 'fp'; // 'fp' (first-person cockpit) | 'tp' (third-person chase)
+  var fpLookYaw = 0;
+  var fpLookPitch = 0;
+  var activeFov = 60;
+  var btnCamMode = $('btn-cam-mode');
   var lastMouseLook = -10;
   var elapsed = 0;
 
@@ -163,6 +169,48 @@
   var btnRestart = $('btn-restart');
   var hudClock = $('hud-clock');
   var hudWanted = $('hud-wanted');
+  var hudWeapon = $('hud-weapon');
+  var vHealth = $('v-health');
+  var barHealth = $('bar-health');
+  var dmgFlashEl = $('dmg-flash');
+  var wastedOverlay = $('wasted-overlay');
+  var wastedMsg = $('wasted-msg');
+  var btnRespawn = $('btn-respawn');
+  var gunshopPanel = $('gunshop-panel');
+  var btnBuyPistol = $('btn-buy-pistol');
+  var btnBuyShotgun = $('btn-buy-shotgun');
+  var btnBuySmg = $('btn-buy-smg');
+  var btnBuyHeal = $('btn-buy-heal');
+  var convenienciaPanel = $('conveniencia-panel');
+  var mercadoPanel = $('mercado-panel');
+  var roupasPanel = $('roupas-panel');
+  var busPassenger = null;
+  var btnWeapon = $('btn-weapon');
+  var btnShoot = $('btn-shoot');
+  var btnMusic = $("btn-music");
+  var btnOpenMusic = $("btn-open-music");
+  var musicModal = $("music-modal");
+  var btnCloseMusic = $("btn-close-music");
+  var btnMusicUpload = $("btn-music-upload");
+  var musicFileInput = $("music-file-input");
+  var musicListEl = $("music-list");
+  var btnMusicClear = $("btn-music-clear");
+  var musicVolumeEl = $("music-volume");
+  var musicVolLbl = $("music-vol-lbl");
+  var musicLiveStatus = $("music-live-status");
+  var musicNowEl = $("music-now");
+  var btnMp = $("btn-mp");
+  var mpModal = $("mp-modal");
+  var btnCloseMp = $("btn-close-mp");
+  var mpConnStatus = $("mp-conn-status");
+  var mpNameInput = $("mp-name-input");
+  var btnMpSaveName = $("btn-mp-save-name");
+  var mpPlayersList = $("mp-players-list");
+  var mpChatInput = $("mp-chat-input");
+  var btnMpSendChat = $("btn-mp-send-chat");
+  var btnMpLeaveGrp = $("btn-mp-leave-grp");
+  var mpChatFeed = $("mp-chat-feed");
+  var btnLeaveRide = $("btn-leave-ride");
   var actionPad = $('action-pad');
   var btnJump = $('btn-jump');
   var btnCrouch = $('btn-crouch');
@@ -181,8 +229,341 @@
     { name: 'Piloto Vinho', overall: 0x1c1d21, shirt: 0x8f1d22, cap: 0xf2b705 },
     { name: 'Urbano Verde', overall: 0x2f483b, shirt: 0xe5e7eb, cap: 0x1d4ed8 },
     { name: 'Rua Amarelo', overall: 0x3b352c, shirt: 0xeab308, cap: 0x18181b },
+    { name: 'Azul Celeste', overall: 0x1e3a5f, shirt: 0x38bdf8, cap: 0xf8fafc },
+    { name: 'Laranja Drift', overall: 0x27272a, shirt: 0xf97316, cap: 0x18181b },
   ];
   var activePoi = null;
+  var playerHealth = 100;
+  var playerMaxHealth = 100;
+  var playerDead = false;
+  var dmgFlashTimer = 0;
+  var shootCd = 0;
+  var shootHeld = false;
+  var WEAPON_DEFS = {
+    pistol:  { name: "PISTOLA", cost: 80,  ammoPack: 12, ammoCost: 25, damage: 42, cooldown: 0.28, pellets: 1, spread: 0.025, range: 36 },
+    shotgun: { name: "DOZE",    cost: 160, ammoPack: 8,  ammoCost: 35, damage: 34, cooldown: 0.68, pellets: 5, spread: 0.11,  range: 22 },
+    smg:     { name: "SMG",     cost: 260, ammoPack: 30, ammoCost: 45, damage: 24, cooldown: 0.10, pellets: 1, spread: 0.055, range: 32 },
+  };
+  var weapons = {
+    owned: { pistol: false, shotgun: false, smg: false },
+    ammo: { pistol: 0, shotgun: 0, smg: 0 },
+    equipped: null,
+  };
+  function syncMechWeapon() {
+    if (mech.setWeapon) {
+      mech.setWeapon((!driving && !doorSeq && !playerDead) ? weapons.equipped : null);
+    }
+  }
+  // === Custom Uploaded Music & 3D Proximity Spatial Audio Engine for the 4 Sound Cars ===
+  var musicTracks = []; // [{ id, name, url, blob }]
+  var musicVolume = 0.90;
+  var carAudioSlots = {}; // soundId -> { el, src, gain, pan, filter, analyser, data, trackId, ready }
+  var musicDb = null;
+
+  function openMusicDB(cb) {
+    if (!window.indexedDB) { if (cb) cb(null); return; }
+    try {
+      var req = window.indexedDB.open("OficinaUnoMusicDB", 1);
+      req.onupgradeneeded = function (e) {
+        var db = e.target.result;
+        if (!db.objectStoreNames.contains("tracks")) {
+          db.createObjectStore("tracks", { keyPath: "id" });
+        }
+      };
+      req.onsuccess = function (e) {
+        musicDb = e.target.result;
+        if (cb) cb(musicDb);
+      };
+      req.onerror = function () { if (cb) cb(null); };
+    } catch (_e) {
+      if (cb) cb(null);
+    }
+  }
+
+  function saveTrackToDB(track) {
+    if (!musicDb || !track.blob) return;
+    try {
+      var tx = musicDb.transaction("tracks", "readwrite");
+      tx.objectStore("tracks").put({ id: track.id, name: track.name, blob: track.blob });
+    } catch (_e) {}
+  }
+
+  function deleteTrackFromDB(id) {
+    if (!musicDb) return;
+    try {
+      var tx = musicDb.transaction("tracks", "readwrite");
+      tx.objectStore("tracks").delete(id);
+    } catch (_e) {}
+  }
+
+  function clearTracksDB() {
+    if (!musicDb) return;
+    try {
+      var tx = musicDb.transaction("tracks", "readwrite");
+      tx.objectStore("tracks").clear();
+    } catch (_e) {}
+  }
+
+  function loadTracksFromDB() {
+    openMusicDB(function (db) {
+      if (!db) return;
+      try {
+        var tx = db.transaction("tracks", "readonly");
+        var req = tx.objectStore("tracks").getAll();
+        req.onsuccess = function () {
+          var rows = req.result || [];
+          for (var i = 0; i < rows.length; i++) {
+            var r = rows[i];
+            if (!r || !r.blob) continue;
+            musicTracks.push({
+              id: r.id,
+              name: r.name || "Música",
+              blob: r.blob,
+              url: URL.createObjectURL(r.blob),
+            });
+          }
+          renderMusicList();
+          assignTracksToCars();
+        };
+      } catch (_e) {}
+    });
+  }
+
+  function ensureCarSlot(soundId) {
+    if (carAudioSlots[soundId]) return carAudioSlots[soundId];
+    var el = document.createElement("audio");
+    el.loop = true;
+    el.preload = "auto";
+    el.crossOrigin = "anonymous";
+    el.volume = 0;
+    var slot = { el: el, src: null, gain: null, pan: null, filter: null, analyser: null, data: null, trackId: null, usedWebAudio: false };
+    carAudioSlots[soundId] = slot;
+    return slot;
+  }
+
+  function wireSlotWebAudio(slot) {
+    if (slot.usedWebAudio || !sound.ready || !sound.ctx) return;
+    try {
+      var ctx = sound.ctx;
+      var src = ctx.createMediaElementSource(slot.el);
+      var filter = ctx.createBiquadFilter();
+      filter.type = "lowpass";
+      filter.frequency.value = 14000;
+      filter.Q.value = 0.7;
+      var pan = ctx.createStereoPanner ? ctx.createStereoPanner() : null;
+      var analyser = ctx.createAnalyser ? ctx.createAnalyser() : null;
+      var gain = ctx.createGain();
+      gain.gain.value = 0;
+      src.connect(filter);
+      if (pan) {
+        filter.connect(pan);
+        pan.connect(gain);
+      } else {
+        filter.connect(gain);
+      }
+      if (analyser) {
+        analyser.fftSize = 64;
+        slot.data = new Uint8Array(analyser.frequencyBinCount);
+        gain.connect(analyser);
+        analyser.connect(sound.master || ctx.destination);
+      } else {
+        gain.connect(sound.master || ctx.destination);
+      }
+      slot.src = src;
+      slot.filter = filter;
+      slot.pan = pan;
+      slot.gain = gain;
+      slot.analyser = analyser;
+      slot.usedWebAudio = true;
+      slot.el.volume = 1;
+    } catch (_e) {
+      slot.usedWebAudio = false;
+    }
+  }
+
+  function assignTracksToCars() {
+    var cars = traffic.getSoundCars ? traffic.getSoundCars() : [];
+    for (var i = 0; i < cars.length; i++) {
+      var c = cars[i];
+      var slot = ensureCarSlot(c.soundId);
+      if (musicTracks.length === 0) {
+        slot.el.pause();
+        slot.el.removeAttribute("src");
+        slot.trackId = null;
+        if (slot.gain) slot.gain.gain.value = 0;
+        else slot.el.volume = 0;
+        continue;
+      }
+      var tr = musicTracks[i % musicTracks.length];
+      if (slot.trackId !== tr.id) {
+        slot.trackId = tr.id;
+        slot.el.src = tr.url;
+        slot.el.load();
+      }
+    }
+  }
+
+  function renderMusicList() {
+    if (!musicListEl) return;
+    musicListEl.innerHTML = "";
+    if (musicTracks.length === 0) {
+      var empty = document.createElement("div");
+      empty.className = "set-note";
+      empty.style.padding = "8px 4px";
+      empty.textContent = "Nenhuma música carregada ainda. Toque acima para enviar MP3/M4A/WAV do celular!";
+      musicListEl.appendChild(empty);
+      return;
+    }
+    for (var i = 0; i < musicTracks.length; i++) {
+      (function (tr) {
+        var row = document.createElement("div");
+        row.className = "music-item";
+        var nm = document.createElement("div");
+        nm.className = "music-item-name";
+        nm.textContent = "♪ " + tr.name;
+        var del = document.createElement("button");
+        del.className = "music-del";
+        del.type = "button";
+        del.textContent = "×";
+        del.addEventListener("click", function () {
+          var idx = musicTracks.indexOf(tr);
+          if (idx >= 0) musicTracks.splice(idx, 1);
+          try { URL.revokeObjectURL(tr.url); } catch (_e) {}
+          deleteTrackFromDB(tr.id);
+          renderMusicList();
+          assignTracksToCars();
+        });
+        row.appendChild(nm);
+        row.appendChild(del);
+        musicListEl.appendChild(row);
+      })(musicTracks[i]);
+    }
+  }
+
+  function addUploadedMusicFiles(fileList) {
+    if (!fileList || !fileList.length) return;
+    sound.unlock();
+    var added = 0;
+    for (var i = 0; i < fileList.length; i++) {
+      var f = fileList[i];
+      if (!f) continue;
+      var cleanName = String(f.name || "Música").replace(/\.[^/.]+$/, "");
+      var track = {
+        id: "trk_" + Date.now() + "_" + i + "_" + Math.floor(Math.random() * 9999),
+        name: cleanName,
+        blob: f,
+        url: URL.createObjectURL(f),
+      };
+      musicTracks.push(track);
+      saveTrackToDB(track);
+      added++;
+    }
+    if (added > 0) {
+      renderMusicList();
+      assignTracksToCars();
+      showMsg(added + (added === 1 ? " música adicionada" : " músicas adicionadas") + " aos carros de som!", 2.8);
+      if (sound.playBuy) sound.playBuy();
+    }
+  }
+
+  function updateSoundCarsAudio(focus) {
+    var cars = traffic.getSoundCars ? traffic.getSoundCars() : [];
+    var MAX_DIST = 48.0;
+    var FULL_DIST = 5.5;
+    var closestD = 999;
+    var closestCar = null;
+    var closestVol = 0;
+    var bestBeat = 0;
+    var anyAudible = false;
+
+    // Camera right vector for crisp stereo left/right panning as cars drive past!
+    var rightX = Math.cos(camYaw);
+    var rightZ = -Math.sin(camYaw);
+
+    for (var i = 0; i < cars.length; i++) {
+      var c = cars[i];
+      var slot = ensureCarSlot(c.soundId);
+      var dx = c.x - focus.x;
+      var dz = c.z - focus.z;
+      var d = Math.hypot(dx, dz);
+      if (d < closestD) { closestD = d; closestCar = c; }
+
+      if (musicTracks.length === 0 || !started || sound.muted) {
+        if (slot.usedWebAudio && slot.gain && sound.ctx) {
+          slot.gain.gain.setTargetAtTime(0, sound.ctx.currentTime, 0.08);
+        } else {
+          slot.el.volume = 0;
+        }
+        continue;
+      }
+
+      if (sound.ready) wireSlotWebAudio(slot);
+
+      var t = d <= FULL_DIST ? 1.0 : d >= MAX_DIST ? 0.0 : Math.pow(1 - (d - FULL_DIST) / (MAX_DIST - FULL_DIST), 1.85);
+      var vol = t * musicVolume;
+      if (vol > closestVol) closestVol = vol;
+
+      if (t > 0.01) {
+        anyAudible = true;
+        if (slot.el.paused && slot.trackId) {
+          slot.el.play().catch(function () {});
+        }
+        if (slot.usedWebAudio && slot.gain && sound.ctx) {
+          var nowT = sound.ctx.currentTime;
+          slot.gain.gain.setTargetAtTime(vol, nowT, 0.06);
+          if (slot.filter) {
+            slot.filter.frequency.setTargetAtTime(850 + t * 13500, nowT, 0.08);
+          }
+          if (slot.pan) {
+            var pDot = d > 0.5 ? (dx * rightX + dz * rightZ) / d : 0;
+            slot.pan.pan.setTargetAtTime(Math.max(-0.9, Math.min(0.9, pDot)), nowT, 0.06);
+          }
+          if (slot.analyser && slot.data) {
+            slot.analyser.getByteFrequencyData(slot.data);
+            var sum = 0;
+            for (var bi = 0; bi < 8; bi++) sum += slot.data[bi];
+            var energy = Math.min(1, (sum / (8 * 255)) * 1.65);
+            if (energy > bestBeat) bestBeat = energy;
+          }
+        } else {
+          slot.el.volume = Math.max(0, Math.min(1, vol));
+        }
+      } else {
+        if (slot.usedWebAudio && slot.gain && sound.ctx) {
+          slot.gain.gain.setTargetAtTime(0, sound.ctx.currentTime, 0.08);
+        } else {
+          slot.el.volume = 0;
+        }
+        if (!slot.el.paused && d > MAX_DIST + 8) {
+          slot.el.pause();
+        }
+      }
+    }
+
+    if (traffic.setMusicBeat) {
+      traffic.setMusicBeat(bestBeat, anyAudible);
+    }
+
+    if (musicNowEl) {
+      if (started && anyAudible && closestCar && musicTracks.length > 0 && closestD < MAX_DIST) {
+        var trObj = musicTracks[closestCar.trackIndex % musicTracks.length];
+        musicNowEl.style.display = "block";
+        musicNowEl.textContent = "♪ " + closestCar.soundName + " · " + (trObj ? trObj.name : "");
+      } else {
+        musicNowEl.style.display = "none";
+      }
+    }
+    if (musicLiveStatus) {
+      if (musicTracks.length === 0) {
+        musicLiveStatus.textContent = "Envie músicas para tocar nos 4 carros de som.";
+      } else if (closestCar && closestD < MAX_DIST) {
+        musicLiveStatus.textContent = closestCar.soundName + " a " + Math.round(closestD) + "m (som " + Math.round(closestVol * 100) + "%)";
+      } else if (closestCar) {
+        musicLiveStatus.textContent = "Carro de som mais perto: " + closestCar.soundName + " (" + Math.round(closestD) + "m)";
+      }
+    }
+  }
+
 
   function saveGame(silent) {
     try {
@@ -211,6 +592,8 @@
           thirst: needs.thirst,
           sleep: needs.sleep,
         },
+        health: playerHealth,
+        weapons: { owned: weapons.owned, ammo: weapons.ammo, equipped: weapons.equipped },
         prefs: {
           muted: !!sound.muted,
           liteMode: !!liteMode,
@@ -271,7 +654,22 @@
           world.setWeatherState(savedWs, true);
         }
       }
-      if (d.needs) {
+      if (typeof d.health === "number" && isFinite(d.health)) {
+        playerHealth = Math.max(1, Math.min(playerMaxHealth, d.health));
+      }
+      if (d.weapons && typeof d.weapons === "object") {
+        ["pistol", "shotgun", "smg"].forEach(function (wk) {
+          if (d.weapons.owned && typeof d.weapons.owned[wk] === "boolean") weapons.owned[wk] = d.weapons.owned[wk];
+          if (d.weapons.ammo && isFinite(d.weapons.ammo[wk])) weapons.ammo[wk] = Math.max(0, Math.round(d.weapons.ammo[wk]));
+        });
+        if (d.weapons.equipped && weapons.owned[d.weapons.equipped]) {
+          weapons.equipped = d.weapons.equipped;
+        } else {
+          weapons.equipped = null;
+        }
+        syncMechWeapon();
+      }
+            if (d.needs) {
         if (isFinite(d.needs.hunger)) needs.hunger = Math.max(0, Math.min(100, d.needs.hunger));
         if (isFinite(d.needs.thirst)) needs.thirst = Math.max(0, Math.min(100, d.needs.thirst));
         if (isFinite(d.needs.sleep)) needs.sleep = Math.max(0, Math.min(100, d.needs.sleep));
@@ -311,7 +709,19 @@
 
     money = 220;
     bankBalance = 180;
-    outfitIdx = 0;
+    playerHealth = playerMaxHealth;
+    playerDead = false;
+    dmgFlashTimer = 0;
+    shootHeld = false;
+    if (wastedOverlay) wastedOverlay.style.display = "none";
+    if (traffic.setPlayerDead) traffic.setPlayerDead(false);
+    if (mp && mp.sendRespawn) mp.sendRespawn();
+    if (traffic.resetPolice) traffic.resetPolice();
+    weapons.owned = { pistol: false, shotgun: false, smg: false };
+    weapons.ammo = { pistol: 0, shotgun: 0, smg: 0 };
+    weapons.equipped = null;
+    syncMechWeapon();
+        outfitIdx = 0;
     var o0 = outfits[0];
     if (mech.setOutfit) mech.setOutfit(o0.overall, o0.shirt, o0.cap);
     needs.hunger = 92; needs.thirst = 88; needs.sleep = 95;
@@ -337,8 +747,10 @@
     mech.state.crouching = false;
     mech.state.x = -3.2; mech.state.z = -2.4; mech.state.yaw = -0.9;
     mech.clearPose();
-    mech.setVisible(true);
-    camYaw = -0.78; camPitch = 0.22; camDist = 6.2;
+    mech.setVisible(true); syncMechWeapon();
+    camYaw = -0.78; camPitch = 0.20; camDist = 3.15; fpLookYaw = 0; fpLookPitch = 0;
+    if (cockpit) cockpit.setVisible(false);
+    if (uno.setExteriorVisible) uno.setExteriorVisible(true);
 
     if (world.setTimeHours) world.setTimeHours(7.5);
     if (world.setWeatherState) world.setWeatherState('clear', true);
@@ -377,7 +789,357 @@
     msgTimer = dur || 2.8;
   }
   uno.state.onDamageEvent = function (msg) { showMsg(msg, 3.1); };
-  if (traffic.setOnPoliceCatch) {
+  function damagePlayer(rawDmg) {
+    if (playerDead || !started) return;
+    // Driving inside a vehicle gives partial ballistic cover!
+    var mult = (driving && (activeKind === "uno" || activeKind === "car")) ? 0.45 : 1.0;
+    var dmg = Math.max(2, Math.round(rawDmg * mult));
+    playerHealth = Math.max(0, playerHealth - dmg);
+    dmgFlashTimer = 0.28;
+    if (dmgFlashEl) dmgFlashEl.style.opacity = "0.88";
+    if (fx && fx.addShake) fx.addShake(driving ? 0.14 : 0.22);
+    if (sound && sound.playPlayerHit) sound.playPlayerHit();
+    if (driving && (activeKind === "uno" || activeKind === "car") && fx && fx.spawnSparks) {
+      var act = getActiveEntity();
+      fx.spawnSparks(act.x, 1.1, act.z, 0, 1, 4);
+    }
+    if (playerHealth <= 0) {
+      playerDead = true;
+      shootHeld = false;
+      if (traffic.setPlayerDead) traffic.setPlayerDead(true);
+      if (wastedMsg) {
+        wastedMsg.textContent = "A polícia acertou você! Taxa médica: R$ " + Math.min(money, 50) + ".";
+      }
+      if (wastedOverlay) wastedOverlay.style.display = "flex";
+      syncMechWeapon();
+    }
+    syncUI();
+  }
+  function respawnPlayer() {
+    restoreExteriorVisibility();
+    camDist = 3.15; camPitch = 0.20; fpLookYaw = 0; fpLookPitch = 0;
+    sound.unlock();
+    var fee = Math.min(money, 50);
+    money = Math.max(0, money - fee);
+    playerHealth = playerMaxHealth;
+    playerDead = false;
+    dmgFlashTimer = 0;
+    if (dmgFlashEl) dmgFlashEl.style.opacity = "0";
+    if (wastedOverlay) wastedOverlay.style.display = "none";
+    if (hijacked) { traffic.releaseVehicle(hijacked); hijacked = null; }
+    driving = false;
+    activeKind = null;
+    doorSeq = null;
+    mech.state.x = world.zones.shop.x - 1.5;
+    mech.state.z = world.zones.shop.z + 6.8;
+    mech.state.y = world.groundY(mech.state.x, mech.state.z);
+    mech.state.yaw = Math.PI;
+    mech.setVisible(true); syncMechWeapon();
+    if (traffic.clearWanted) traffic.clearWanted();
+    if (traffic.resetPolice) traffic.resetPolice();
+    if (traffic.setPlayerDead) traffic.setPlayerDead(false);
+    syncMechWeapon();
+    showMsg("Você voltou à oficina com saúde 100%!" + (fee > 0 ? " (-R$ " + Math.round(fee) + ")" : ""), 3.0);
+    syncUI();
+    saveGame(true);
+  }
+  var mp = null;
+  function pushChatBubble(name, text, isSys) {
+    if (!mpChatFeed) return;
+    var el = document.createElement("div");
+    el.className = "mp-chat-msg" + (isSys ? " sys" : "");
+    el.textContent = isSys ? (name + " " + text) : (name + ": " + text);
+    mpChatFeed.appendChild(el);
+    while (mpChatFeed.children.length > 4) mpChatFeed.removeChild(mpChatFeed.firstChild);
+    setTimeout(function () {
+      if (el.parentNode) el.parentNode.removeChild(el);
+    }, 6500);
+  }
+  function renderMpStatus() {
+    if (!mp) return;
+    var st = mp.getStatus();
+    if (btnMp) {
+      btnMp.textContent = st.connected ? ("Online: " + st.onlineCount) : "Offline";
+      btnMp.classList.toggle("online", st.connected && st.onlineCount > 1);
+    }
+    if (mpConnStatus) {
+      mpConnStatus.textContent = st.connected
+        ? ("Conectado · Mundo Principal (" + st.onlineCount + " online)")
+        : "Sem conexão — jogando no modo solo";
+    }
+    if (btnLeaveRide) {
+      btnLeaveRide.style.display = (started && st.ridingDriverId) ? "block" : "none";
+    }
+    if (btnMpLeaveGrp) {
+      btnMpLeaveGrp.style.display = st.groupId ? "inline-block" : "none";
+    }
+  }
+  function renderMpPlayers() {
+    if (!mp || !mpPlayersList) return;
+    var st = mp.getStatus();
+    var list = mp.getPlayers();
+    mpPlayersList.innerHTML = "";
+    if (list.length === 0) {
+      var emp = document.createElement("div");
+      emp.className = "set-note";
+      emp.style.padding = "8px 4px";
+      emp.textContent = st.connected
+        ? "Nenhum outro jogador conectado agora. Abra o jogo em outro celular com internet para jogar junto!"
+        : "Conecte-se à internet para encontrar outros jogadores.";
+      mpPlayersList.appendChild(emp);
+      return;
+    }
+    var myEnt = getActiveEntity();
+    for (var i = 0; i < list.length; i++) {
+      (function (rm) {
+        var row = document.createElement("div");
+        row.className = "mp-player-item";
+        var dist = Math.round(Math.hypot((rm.x || 0) - myEnt.x, (rm.z || 0) - myEnt.z));
+        var inGrp = !!(st.groupId && rm.data.groupId === st.groupId);
+        var stateLbl = rm.data.driving ? "dirigindo" : rm.data.rideDriverId ? "carona" : "a pé";
+        var info = document.createElement("div");
+        info.className = "mp-player-info";
+        info.textContent = (inGrp ? "★ " : "") + rm.data.name + " · " + dist + "m · " + stateLbl;
+        row.appendChild(info);
+
+        if (rm.data.driving && rm.data.vehicleKind !== "bike" && st.ridingDriverId !== rm.id) {
+          var bRide = document.createElement("button");
+          bRide.className = "mp-mini-btn";
+          bRide.type = "button";
+          bRide.textContent = "Carona";
+          bRide.addEventListener("click", function () {
+            if (driving) return showMsg("Saia do seu veículo primeiro para pegar carona.", 2.0);
+            mp.requestRide(rm.id);
+            if (mpModal) mpModal.style.display = "none";
+          });
+          row.appendChild(bRide);
+        }
+
+        if (!inGrp) {
+          var bGrp = document.createElement("button");
+          bGrp.className = "mp-mini-btn grp";
+          bGrp.type = "button";
+          bGrp.textContent = "Grupo";
+          bGrp.addEventListener("click", function () {
+            mp.joinGroupWith(rm.id);
+            showMsg("Você entrou no grupo com " + rm.data.name + "!", 2.4);
+            renderMpPlayers();
+          });
+          row.appendChild(bGrp);
+        }
+        mpPlayersList.appendChild(row);
+      })(list[i]);
+    }
+  }
+  if (window.createMultiplayer) {
+    mp = window.createMultiplayer(scene, tex, {
+      onStatusChange: function () { renderMpStatus(); if (mpModal && mpModal.style.display === "flex") renderMpPlayers(); },
+      onPlayersChange: function () { renderMpStatus(); if (mpModal && mpModal.style.display === "flex") renderMpPlayers(); },
+      onNotify: function (txt) { showMsg(txt, 2.8); },
+      onChat: function (msg) {
+        pushChatBubble(msg.name || "Piloto", msg.text || "", !!msg.system);
+        if (!msg.system && sound && sound.playBeep) sound.playBeep(720, 0.04);
+      },
+      onRideChanged: function (driverId) {
+        if (driverId) {
+          driving = false;
+          if (hijacked) { traffic.releaseVehicle(hijacked); hijacked = null; }
+          activeKind = null;
+          mech.setVisible(false); syncMechWeapon();
+          showMsg("Você entrou na carona! Toque SAIR DA CARONA (E) para descer.", 3.0);
+        } else {
+          if (!driving && !playerDead) {
+            mech.state.x += 1.6;
+            mech.setVisible(true); syncMechWeapon();
+          }
+          showMsg("Você saiu da carona.", 1.6);
+        }
+        renderMpStatus();
+        syncUI();
+      },
+      onLocalDamaged: function (msg) {
+        damagePlayer(msg.damage || 12);
+        if (msg.attackerName) showMsg(msg.attackerName + " atacou você!", 1.8);
+      },
+      onRemoteShotFx: function (msg) {
+        if (fx && fx.spawnMuzzleFlash) fx.spawnMuzzleFlash(msg.x0, msg.y0, msg.z0, msg.weapon === "shotgun" ? 1.3 : 0.9);
+        if (fx && fx.spawnTracer) fx.spawnTracer(msg.x0, msg.y0, msg.z0, msg.x1, msg.y1, msg.z1, 0xfff099);
+        if (sound && sound.playGunshot) sound.playGunshot(msg.weapon || "pistol");
+      },
+      onRemoteHitFx: function (rm) {
+        if (fx && fx.emitImpact) fx.emitImpact(rm.x, (rm.y || 0) + 1.1, rm.z, 0xdc2626, 6);
+        if (sound && sound.playPedHit) sound.playPedHit();
+      },
+    });
+  }
+    if (traffic.setOnPlayerShot) {
+    traffic.setOnPlayerShot(function (dmg) {
+      damagePlayer(dmg);
+    });
+  }
+  function cycleWeapon() {
+    sound.unlock();
+    var order = [null, "pistol", "shotgun", "smg"];
+    var ownedList = [null];
+    for (var i = 1; i < order.length; i++) {
+      if (weapons.owned[order[i]]) ownedList.push(order[i]);
+    }
+    if (ownedList.length === 1) {
+      return showMsg("Compre armas na Loja de Armas (A no mapa)!", 2.4);
+    }
+    var curIdx = ownedList.indexOf(weapons.equipped);
+    weapons.equipped = ownedList[(curIdx + 1) % ownedList.length];
+    syncMechWeapon();
+    if (sound && sound.playReload) sound.playReload();
+    showMsg(weapons.equipped ? ("Equipado: " + WEAPON_DEFS[weapons.equipped].name + " (" + weapons.ammo[weapons.equipped] + ")") : "Desarmado", 1.8);
+    syncUI();
+    saveGame(true);
+  }
+  function selectWeapon(id) {
+    sound.unlock();
+    if (id && !weapons.owned[id]) return showMsg("Você ainda não comprou " + WEAPON_DEFS[id].name + ".", 2.0);
+    weapons.equipped = id || null;
+    syncMechWeapon();
+    if (weapons.equipped && sound && sound.playReload) sound.playReload();
+    showMsg(weapons.equipped ? ("Equipado: " + WEAPON_DEFS[weapons.equipped].name + " (" + weapons.ammo[weapons.equipped] + ")") : "Desarmado", 1.6);
+    syncUI();
+  }
+  function buyWeaponOrAmmo(id) {
+    sound.unlock();
+    var def = WEAPON_DEFS[id];
+    if (!def) return;
+    if (!weapons.owned[id]) {
+      if (money < def.cost) return showMsg("Saldo insuficiente (R$ " + def.cost + ").", 2.0);
+      money -= def.cost;
+      weapons.owned[id] = true;
+      weapons.ammo[id] += def.ammoPack;
+      weapons.equipped = id;
+      syncMechWeapon();
+      if (sound && sound.playBuy) sound.playBuy();
+      showMsg(def.name + " comprada! +" + def.ammoPack + " balas (-R$ " + def.cost + ")", 2.8);
+    } else {
+      if (money < def.ammoCost) return showMsg("Saldo insuficiente (R$ " + def.ammoCost + ").", 2.0);
+      money -= def.ammoCost;
+      weapons.ammo[id] += def.ammoPack;
+      weapons.equipped = id;
+      syncMechWeapon();
+      if (sound && sound.playReload) sound.playReload();
+      showMsg("+" + def.ammoPack + " balas de " + def.name + " (-R$ " + def.ammoCost + ")", 2.2);
+    }
+    syncUI();
+    saveGame(true);
+  }
+  function buyHealItem() {
+    sound.unlock();
+    if (playerHealth >= playerMaxHealth) return showMsg("Sua saúde já está em 100%!", 1.8);
+    if (money < 30) return showMsg("Saldo insuficiente (R$ 30).", 2.0);
+    money -= 30;
+    playerHealth = Math.min(playerMaxHealth, playerHealth + 50);
+    if (sound && sound.playBuy) sound.playBuy();
+    if (traffic && traffic.triggerCashierWave) traffic.triggerCashierWave('armas');
+    showMsg("Curativo aplicado! Saúde +50% (-R$ 30)", 2.2);
+    syncUI();
+    saveGame(true);
+  }
+  var STORE_ITEMS = {
+    // Loja de Conveniência (Posto Sol)
+    cv_monster:  { store: 'conveniencia', cost: 14, sleep: 45, thirst: 30, health: 10, boost: 18, msg: 'Monster Energy Original! Energia+Sede e turbo 18s (-R$ 14)' },
+    cv_mango:    { store: 'conveniencia', cost: 15, sleep: 48, thirst: 34, health: 12, boost: 22, msg: 'Monster Mango Loco! Energia máxima e turbo 22s (-R$ 15)' },
+    cv_redbull:  { store: 'conveniencia', cost: 16, sleep: 52, thirst: 28, health: 10, boost: 20, msg: 'Red Bull te dá asas! Turbo por 20s (-R$ 16)' },
+    cv_coca:     { store: 'conveniencia', cost: 7,  thirst: 42, hunger: 12, msg: 'Coca-Cola gelada! Sede +42 (-R$ 7)' },
+    cv_doritos:  { store: 'conveniencia', cost: 13, hunger: 38, msg: 'Doritos Nacho! Fome +38 (-R$ 13)' },
+    cv_snickers: { store: 'conveniencia', cost: 6,  hunger: 26, sleep: 14, msg: 'Snickers! Fome +26, Energia +14 (-R$ 6)' },
+    cv_coffee:   { store: 'conveniencia', cost: 8,  sleep: 36, thirst: 15, msg: 'Café Pilão expresso! Sono +36 (-R$ 8)' },
+    cv_water:    { store: 'conveniencia', cost: 5,  thirst: 55, msg: 'Água Crystal gelada! Sede +55 (-R$ 5)' },
+    cv_oil:      { store: 'conveniencia', cost: 34, oil: 30, water: 25, health: 45, msg: 'Óleo Lubrax 1L + Kit Primeiros Socorros! (-R$ 34)' },
+    // Mercado
+    mk_coca:     { store: 'mercado', cost: 11, thirst: 60, hunger: 18, msg: 'Coca-Cola 2L! Sede +60 (-R$ 11)' },
+    mk_guarana:  { store: 'mercado', cost: 9,  thirst: 55, hunger: 15, msg: 'Guaraná Antarctica 2L! Sede +55 (-R$ 9)' },
+    mk_arroz:    { store: 'mercado', cost: 29, hunger: 95, health: 20, msg: 'Arroz Tio João 5kg! Fome +95, Saúde +20 (-R$ 29)' },
+    mk_feijao:   { store: 'mercado', cost: 9,  hunger: 48, health: 10, msg: 'Feijão Camil 1kg! Fome +48 (-R$ 9)' },
+    mk_doritos:  { store: 'mercado', cost: 13, hunger: 40, msg: 'Doritos 140g! Fome +40 (-R$ 13)' },
+    mk_lacta:    { store: 'mercado', cost: 8,  hunger: 28, sleep: 16, msg: 'Chocolate Lacta! Fome +28, Energia +16 (-R$ 8)' },
+    mk_oreo:     { store: 'mercado', cost: 7,  hunger: 30, msg: 'Biscoito Oreo! Fome +30 (-R$ 7)' },
+    mk_leite:    { store: 'mercado', cost: 6,  thirst: 36, hunger: 20, health: 12, msg: 'Leite Piracanjuba! Saúde +12 (-R$ 6)' },
+    mk_crystal:  { store: 'mercado', cost: 5,  thirst: 58, msg: 'Água Crystal 1,5L! Sede +58 (-R$ 5)' },
+    mk_redbull:  { store: 'mercado', cost: 16, sleep: 52, thirst: 28, boost: 20, msg: 'Red Bull 250ml! Turbo por 20s (-R$ 16)' },
+    mk_bosch:    { store: 'mercado', cost: 42, repair: true, msg: 'Kit Reparo Bosch! Veículo 100% (-R$ 42)' },
+  };
+  function buyStoreItem(itemKey) {
+    sound.unlock();
+    var it = STORE_ITEMS[itemKey];
+    if (!it) return;
+    if (money < it.cost) return showMsg('Saldo insuficiente (R$ ' + it.cost + ').', 2.0);
+    money -= it.cost;
+    if (it.hunger) needs.hunger = Math.min(100, needs.hunger + it.hunger);
+    if (it.thirst) needs.thirst = Math.min(100, needs.thirst + it.thirst);
+    if (it.sleep)  needs.sleep  = Math.min(100, needs.sleep + it.sleep);
+    if (it.health) playerHealth = Math.min(playerMaxHealth, playerHealth + it.health);
+    if (it.oil) {
+      uno.state.oil = Math.min(100, (uno.state.oil || 0) + it.oil);
+      if (hijacked && hijacked.kind === 'car') hijacked.oil = Math.min(100, (hijacked.oil || 0) + it.oil);
+    }
+    if (it.water) {
+      uno.state.water = Math.min(100, (uno.state.water || 0) + it.water);
+      if (hijacked && hijacked.kind === 'car') hijacked.water = Math.min(100, (hijacked.water || 0) + it.water);
+    }
+    if (it.repair) repairActiveCar();
+    if (it.boost && mech && mech.setEnergyBoost) mech.setEnergyBoost(it.boost);
+    if (sound && sound.playBuy) sound.playBuy();
+    if (traffic && traffic.triggerCashierWave) traffic.triggerCashierWave(it.store);
+    showMsg(it.msg, 2.8);
+    syncUI();
+    saveGame(true);
+  }
+  function buyBrandOutfit(brandName, idx, cost) {
+    sound.unlock();
+    if (money < cost) return showMsg('Saldo insuficiente (R$ ' + cost + ').', 2.0);
+    money -= cost;
+    applyOutfitSelection(idx % outfits.length, false);
+    if (sound && sound.playBuy) sound.playBuy();
+    if (traffic && traffic.triggerCashierWave) traffic.triggerCashierWave('roupas');
+    showMsg('Look ' + brandName + ' equipado! (-R$ ' + cost + ')', 2.6);
+    syncUI();
+    saveGame(true);
+  }
+  function doShoot() {
+    sound.unlock();
+    if (!started || driving || doorSeq || playerDead) return;
+    if (carriedData) return showMsg("Solte a pessoa primeiro para atirar.", 1.5);
+    var wid = weapons.equipped;
+    if (!wid || !weapons.owned[wid]) return;
+    if (shootCd > 0) return;
+    if (weapons.ammo[wid] <= 0) {
+      shootHeld = false;
+      return showMsg("Sem munição! Compre mais na Loja de Armas (A).", 2.2);
+    }
+    var def = WEAPON_DEFS[wid];
+    weapons.ammo[wid] -= 1;
+    shootCd = def.cooldown;
+    // Aim along player camera forward projected onto XZ plane
+    var dx = -Math.sin(camYaw);
+    var dz = -Math.cos(camYaw);
+    mech.state.yaw = Math.atan2(-dx, -dz);
+    syncMechWeapon();
+    if (mech.triggerShot) mech.triggerShot();
+    var mz = mech.getMuzzleWorldPos ? mech.getMuzzleWorldPos() : { x: mech.state.x, y: mech.state.y + 1.25, z: mech.state.z };
+    if (fx && fx.spawnMuzzleFlash) fx.spawnMuzzleFlash(mz.x, mz.y, mz.z, wid === "shotgun" ? 1.45 : 1.0);
+    if (fx && fx.addShake) fx.addShake(wid === "shotgun" ? 0.16 : 0.06);
+    if (sound && sound.playGunshot) sound.playGunshot(wid);
+    var mpShotHit = null;
+    if (mp && mp.findShotTarget) {
+      mpShotHit = mp.findShotTarget(mz, dx, dz, def.range || 34);
+      var ex = mz.x + dx * (mpShotHit ? mpShotHit.dist : (def.range || 34));
+      var ez = mz.z + dz * (mpShotHit ? mpShotHit.dist : (def.range || 34));
+      mp.sendShoot(wid, mz.x, mz.y, mz.z, ex, mz.y - 0.05, ez, mpShotHit ? mpShotHit.player.id : null);
+      if (mpShotHit && fx && fx.spawnTracer) fx.spawnTracer(mz.x, mz.y, mz.z, ex, mz.y - 0.05, ez, 0xfff099);
+    }
+    if (traffic.shootFromPlayer) {
+      traffic.shootFromPlayer(mz, dx, dz, def, fx, sound, world, uno);
+    }
+    syncUI();
+  }
+    if (traffic.setOnPoliceCatch) {
     traffic.setOnPoliceCatch(function (fine) {
       var paid = Math.min(money, fine);
       money = Math.max(0, money - fine);
@@ -416,6 +1178,7 @@
     if (carriedData) return showMsg('Solte a pessoa primeiro para dar soco.', 1.6);
     if (mech.punch && mech.punch()) {
       var hit = traffic.punchNearest ? traffic.punchNearest(mech.state.x, mech.state.z, mech.state.yaw, fx, sound) : false;
+      if (!hit && mp) { var rp = mp.getNearestPlayer(mech.state.x, mech.state.z, 2.7); if (rp) { mp.sendPunch(rp.id); hit = true; if (sound && sound.playPunch) sound.playPunch(); showMsg("Você acertou " + rp.data.name + "!", 1.4); } }
       if (!hit && sound.playStep) sound.playStep();
       syncUI();
     }
@@ -426,6 +1189,7 @@
     if (carriedData) return showMsg('Solte a pessoa primeiro para empurrar.', 1.6);
     if (mech.push && mech.push()) {
       var pushed = traffic.pushNearest ? traffic.pushNearest(mech.state.x, mech.state.z, mech.state.yaw, fx, sound) : false;
+      if (!pushed && mp) { var rp2 = mp.getNearestPlayer(mech.state.x, mech.state.z, 2.7); if (rp2) { mp.sendPush(rp2.id); pushed = true; if (sound && sound.playPedHit) sound.playPedHit(); showMsg("Você empurrou " + rp2.data.name + "!", 1.4); } }
       if (pushed) showMsg('Você empurrou alguém!', 1.5);
       syncUI();
     }
@@ -452,7 +1216,49 @@
     return Math.hypot(ax - bx, az - bz);
   }
 
+  function isClosedCarActive() {
+    if (!driving) return false;
+    if (activeKind === 'uno') return true;
+    return !!(hijacked && hijacked.kind === 'car');
+  }
+  function isFirstPersonActive() {
+    return !!(cockpit && isClosedCarActive() && carCamMode === 'fp' && !doorSeq);
+  }
+  function restoreExteriorVisibility() {
+    if (uno.setExteriorVisible) uno.setExteriorVisible(true);
+    if (hijacked && hijacked.g) hijacked.g.visible = true;
+    if (cockpit) cockpit.setVisible(false);
+  }
+  function getActiveCarHoodColor() {
+    if (activeKind === 'uno') return 0x5E1418;
+    if (!hijacked) return 0x475569;
+    if (hijacked.model === 'police') return 0x0f1f3d;
+    if (hijacked.model === 'gol_gti') return 0xb91c1c;
+    if (hijacked.model === 'uno_1994') return 0xe2e8f0;
+    if (hijacked.model === 'carro_de_som') return 0xf59e0b;
+    if (hijacked.model === 'saveiro') return 0x2563eb;
+    if (hijacked.model === 'bus') return 0xf5f5f4;
+    if (hijacked.model === 'tractor') return 0x15803d;
+    if (typeof hijacked.color === 'number') return hijacked.color;
+    return 0x334155;
+  }
+  function toggleCarCamMode() {
+    if (!isClosedCarActive()) return;
+    carCamMode = carCamMode === 'fp' ? 'tp' : 'fp';
+    fpLookYaw = 0; fpLookPitch = 0;
+    if (carCamMode === 'tp') {
+      restoreExteriorVisibility();
+      camYaw = activeKind === 'uno' ? uno.state.yaw : hijacked.yaw;
+      camDist = (hijacked && hijacked.model === 'bus') ? 10.5 : 6.0;
+    } else if (cockpit) {
+      cockpit.resetLook();
+    }
+    showMsg(carCamMode === 'fp' ? 'Câmera: 1ª Pessoa (Interior)' : 'Câmera: 3ª Pessoa', 1.5);
+    syncUI();
+  }
+
   function getActiveEntity() {
+    if (busPassenger) return busPassenger;
     if (activeKind === 'uno') return uno.state;
     if (hijacked) return hijacked;
     return mech.state;
@@ -460,14 +1266,52 @@
 
   function getEnterCandidate() {
     var dUno = dist2(mech.state.x, mech.state.z, uno.state.x, uno.state.z);
-    var v = traffic.findNearestRideable(mech.state.x, mech.state.z, 3.8);
+    var v = traffic.findNearestRideable(mech.state.x, mech.state.z, 4.9);
     var dV = v ? dist2(mech.state.x, mech.state.z, v.x, v.z) : 999;
     if (dUno < 4.6 && dUno <= dV + 0.35) return { kind: 'uno', target: null };
-    if (v && dV < 3.8) return { kind: v.kind, target: v };
+    if (v) {
+      if (v.model === 'bus' && !v.playerDriven) {
+        // Check if player is at the front (driver) or side/middle/back (passenger)!
+        var fx = -Math.sin(v.yaw), fz = -Math.cos(v.yaw);
+        var fwdOff = (mech.state.x - v.x) * fx + (mech.state.z - v.z) * fz;
+        if (fwdOff > 1.35 && dV < 5.2) return { kind: 'bus_drive', target: v };
+        if (dV < 4.9) return { kind: 'bus_ride', target: v };
+      } else if (dV < 3.8) {
+        return { kind: v.kind, target: v };
+      }
+    }
     return null;
   }
 
   function toggleEnterCar() {
+    if (busPassenger) {
+      var sideX = Math.cos(busPassenger.yaw) * 2.2;
+      var sideZ = -Math.sin(busPassenger.yaw) * 2.2;
+      var exB = world.collide(busPassenger.x + sideX, busPassenger.z + sideZ, 0.44);
+      mech.state.x = exB.x;
+      mech.state.z = exB.z;
+      mech.state.yaw = busPassenger.yaw;
+      mech.setVisible(true); syncMechWeapon();
+      mech.clearPose();
+      sound.playDoor(false);
+      busPassenger = null;
+      camDist = 3.15; camPitch = 0.20;
+      showMsg('Você desceu do ônibus!', 1.8);
+      syncUI();
+      return;
+    }
+    if (mp && mp.isPassenger && mp.isPassenger()) {
+      mp.leaveRide();
+      return;
+    }
+    if (!driving && !doorSeq && mp && mp.getNearestRemoteCar) {
+      var nearRc = mp.getNearestRemoteCar(mech.state.x, mech.state.z, 4.8);
+      var localCand = getEnterCandidate();
+      if (nearRc && !localCand) {
+        mp.requestRide(nearRc.id);
+        return;
+      }
+    }
     sound.unlock();
     if (!started || doorSeq) return;
 
@@ -484,10 +1328,13 @@
         uno.setDoorOpen(true);
         uno.setEntryDip(1.0);
         sound.playDoor(true);
-        mech.setVisible(true);
+        mech.setVisible(true); syncMechWeapon();
+        restoreExteriorVisibility();
         driving = false;
         activeKind = null;
-        camDist = 5.6;
+        camDist = 3.15;
+        camPitch = 0.20;
+        fpLookYaw = 0; fpLookPitch = 0;
         showMsg('Saindo do Fiat Uno-S...', 1.4);
       } else if (hijacked) {
         // Exit hijacked car, moto, or bicycle cleanly!
@@ -497,7 +1344,7 @@
         mech.state.x = safeEx.x;
         mech.state.z = safeEx.z;
         mech.state.yaw = hijacked.yaw;
-        mech.setVisible(true);
+        mech.setVisible(true); syncMechWeapon();
         mech.clearPose();
         sound.playDoor(false);
         if (sound.updateScreech) sound.updateScreech(0);
@@ -512,10 +1359,13 @@
           : hijacked.model === 'uno' ? 'Uno'
           : 'Carro';
         showMsg('Você desceu de: ' + exitLabel, 1.8);
+        restoreExteriorVisibility();
         hijacked = null;
         driving = false;
         activeKind = null;
-        camDist = 5.6;
+        camDist = 3.15;
+        camPitch = 0.20;
+        fpLookYaw = 0; fpLookPitch = 0;
       }
       syncUI();
       return;
@@ -526,7 +1376,17 @@
     releaseCarriedIfAny();
     if (mech.state.crouching) mech.state.crouching = false;
 
-    if (cand.kind === 'uno') {
+    if (cand.kind === 'bus_ride') {
+      busPassenger = cand.target;
+      mech.setVisible(false); syncMechWeapon();
+      sound.playDoor(true);
+      camDist = 9.8;
+      camPitch = 0.24;
+      camYaw = busPassenger.yaw;
+      showMsg('Viajando de ônibus! Aperte E para descer no ponto.', 2.8);
+      syncUI();
+      return;
+    } else if (cand.kind === 'uno') {
       if (uno.state.hoodOpen) {
         uno.state.hoodOpen = false;
         sound.playHood(false);
@@ -559,12 +1419,15 @@
         : hijacked.model === 'tractor' ? 6.8
         : hijacked.model === 'trike' ? 5.4
         : hijacked.kind === 'car' ? 6.2 : 4.8;
-      // Show mechanic seated on bikes/motos; hide inside closed cars/bus/tractor/trike
+      // Show mechanic seated on bikes/motos; hide inside closed cars/bus/tractor/trike + enter FP cockpit
       if (hijacked.kind === 'car') {
-        mech.setVisible(false);
+        carCamMode = 'fp';
+        fpLookYaw = 0; fpLookPitch = 0;
+        if (cockpit) cockpit.resetLook();
+        mech.setVisible(false); syncMechWeapon();
         sound.playDoor(true);
       } else {
-        mech.setVisible(true);
+        mech.setVisible(true); syncMechWeapon();
         sound.playBeep(520, 0.08);
       }
       var label = hijacked.kind === 'bike' ? 'Bicicleta'
@@ -691,6 +1554,9 @@
     var svc = getServiceVehicle();
     if (svc.isUno) {
       if (uno.repair) uno.repair();
+      uno.state.onFire = false;
+      uno.state.exploded = false;
+      uno.state.fireTimer = 0;
     } else if (svc.kind === 'car' && traffic.repairCar) {
       traffic.repairCar(svc.target);
     }
@@ -726,35 +1592,40 @@
         if (hijacked && hijacked.kind === 'car') hijacked.water = 100;
         needs.hunger = Math.min(100, needs.hunger + 45);
         needs.thirst = Math.min(100, needs.thirst + 55);
+        playerHealth = Math.min(playerMaxHealth, playerHealth + 20);
         sound.playWater();
+        if (traffic && traffic.triggerCashierWave) traffic.triggerCashierWave('mercado');
         showMsg('Lanche & água! Fome/Sede recuperadas (-R$ 15)', 2.5);
       } else {
         if (money < 40) return showMsg('Dinheiro insuficiente (R$ 40).', 2.0);
         money -= 40; repairActiveCar(); sound.playBeep(820, 0.15);
+        if (traffic && traffic.triggerCashierWave) traffic.triggerCashierWave('mercado');
         showMsg('Kit de reparo aplicado! Veículo 100% (-R$ 40)', 2.5);
       }
     } else if (activePoi.kind === 'banco') {
       if (slot === 0) {
         if (bankBalance < 50) return showMsg('Saldo no banco insuficiente.', 2.0);
         bankBalance -= 50; money += 50; sound.playBeep(940, 0.12);
+        if (traffic && traffic.triggerCashierWave) traffic.triggerCashierWave('banco');
         showMsg('Saque de R$ 50! Carteira: R$ ' + Math.round(money) + ' · Banco: R$ ' + bankBalance, 2.8);
       } else {
         if (money < 50) return showMsg('Você precisa de R$ 50 para depositar.', 2.0);
         money -= 50; bankBalance += 55; sound.playBeep(720, 0.12);
+        if (traffic && traffic.triggerCashierWave) traffic.triggerCashierWave('banco');
         showMsg('Depósito + bônus! Banco: R$ ' + bankBalance, 2.8);
       }
     } else if (activePoi.kind === 'roupas') {
-      outfitIdx = (outfitIdx + 1) % outfits.length;
-      var o = outfits[outfitIdx];
-      if (mech.setOutfit) mech.setOutfit(o.overall, o.shirt, o.cap);
+      applyOutfitSelection((outfitIdx + 1) % outfits.length, false);
       sound.playBeep(760, 0.10);
-      showMsg('Visual trocado: ' + o.name + '!', 2.4);
+      if (traffic && traffic.triggerCashierWave) traffic.triggerCashierWave('roupas');
+      showMsg('Visual trocado: ' + outfits[outfitIdx].name + '!', 2.4);
     } else if (activePoi.kind === 'garagem') {
       if (slot === 0) {
         doRepair();
       } else {
         uno.state.speed = 0;
         needs.sleep = 100;
+        playerHealth = playerMaxHealth;
         if (world.advanceTime) world.advanceTime(2);
         sound.playDoor(false);
         showMsg('Veículo guardado e descanso feito! Sono 100% (+2h).', 2.6);
@@ -772,7 +1643,32 @@
     if (topLeftStack) topLeftStack.style.display = started ? 'flex' : 'none';
     if (hudNeeds) hudNeeds.style.display = started ? 'flex' : 'none';
 
-    var hPct = Math.round(needs.hunger);
+    var hpPct = Math.round((playerHealth / playerMaxHealth) * 100);
+    if (vHealth) {
+      vHealth.textContent = hpPct + "%";
+      vHealth.style.color = hpPct < 30 ? "#fca5a5" : "#fecaca";
+      if (barHealth) {
+        barHealth.style.width = hpPct + "%";
+        barHealth.style.background = hpPct < 30 ? "#dc2626" : "#ef4444";
+      }
+    }
+    if (hudWeapon) {
+      if (started && !driving) {
+        hudWeapon.style.display = "block";
+        hudWeapon.textContent = weapons.equipped
+          ? (WEAPON_DEFS[weapons.equipped].name + " · " + weapons.ammo[weapons.equipped])
+          : "MÃO";
+      } else {
+        hudWeapon.style.display = "none";
+      }
+    }
+    if (btnShoot) {
+      btnShoot.style.display = (!driving && !!weapons.equipped) ? "inline-block" : "none";
+    }
+    if (btnWeapon) {
+      btnWeapon.textContent = weapons.equipped ? WEAPON_DEFS[weapons.equipped].name : "ARMA";
+    }
+        var hPct = Math.round(needs.hunger);
     var tPct = Math.round(needs.thirst);
     var sPct = Math.round(needs.sleep);
     if (vHunger) {
@@ -849,23 +1745,57 @@
     hudSpeedo.style.display = started && driving ? 'block' : 'none';
     btnLights.textContent = s.lightsOn ? 'FAROL' : 'OFF';
     btnLights.classList.toggle('active', s.lightsOn);
+    if (btnCamMode) {
+      var showCamToggle = started && isClosedCarActive();
+      btnCamMode.style.display = showCamToggle ? 'inline-block' : 'none';
+      btnCamMode.textContent = carCamMode === 'fp' ? '1ªP' : '3ªP';
+      btnCamMode.classList.toggle('active', carCamMode === 'fp');
+    }
 
     // Contextual City POI panel (Mercado, Banco, Loja de Roupas, Garagem)
     var refEnt = getActiveEntity();
     activePoi = started && world.findNearPOI ? world.findNearPOI(refEnt.x, refEnt.z, 5.4) : null;
-    if (activePoi && !doorSeq && (!driving || activePoi.kind === 'garagem')) {
+    if (activePoi && activePoi.kind === "armas" && !doorSeq && !driving && !busPassenger && !playerDead) {
+      poiPanel.style.display = "none";
+      if (convenienciaPanel) convenienciaPanel.style.display = "none";
+      if (mercadoPanel) mercadoPanel.style.display = "none";
+      if (roupasPanel) roupasPanel.style.display = "none";
+      if (gunshopPanel) {
+        gunshopPanel.style.display = "flex";
+        btnBuyPistol.textContent = weapons.owned.pistol ? ("+12 Balas R$" + WEAPON_DEFS.pistol.ammoCost) : ("Pistola R$" + WEAPON_DEFS.pistol.cost);
+        btnBuyShotgun.textContent = weapons.owned.shotgun ? ("+8 Doze R$" + WEAPON_DEFS.shotgun.ammoCost) : ("Doze R$" + WEAPON_DEFS.shotgun.cost);
+        btnBuySmg.textContent = weapons.owned.smg ? ("+30 SMG R$" + WEAPON_DEFS.smg.ammoCost) : ("SMG R$" + WEAPON_DEFS.smg.cost);
+      }
+    } else if (activePoi && activePoi.kind === "conveniencia" && !doorSeq && !driving && !busPassenger && !playerDead) {
+      poiPanel.style.display = "none";
+      if (gunshopPanel) gunshopPanel.style.display = "none";
+      if (mercadoPanel) mercadoPanel.style.display = "none";
+      if (roupasPanel) roupasPanel.style.display = "none";
+      if (convenienciaPanel) convenienciaPanel.style.display = "flex";
+    } else if (activePoi && activePoi.kind === "mercado" && !doorSeq && !driving && !busPassenger && !playerDead) {
+      poiPanel.style.display = "none";
+      if (gunshopPanel) gunshopPanel.style.display = "none";
+      if (convenienciaPanel) convenienciaPanel.style.display = "none";
+      if (roupasPanel) roupasPanel.style.display = "none";
+      if (mercadoPanel) mercadoPanel.style.display = "flex";
+    } else if (activePoi && activePoi.kind === "roupas" && !doorSeq && !driving && !busPassenger && !playerDead) {
+      poiPanel.style.display = "none";
+      if (gunshopPanel) gunshopPanel.style.display = "none";
+      if (convenienciaPanel) convenienciaPanel.style.display = "none";
+      if (mercadoPanel) mercadoPanel.style.display = "none";
+      if (roupasPanel) roupasPanel.style.display = "flex";
+    } else {
+      if (gunshopPanel) gunshopPanel.style.display = "none";
+      if (convenienciaPanel) convenienciaPanel.style.display = "none";
+      if (mercadoPanel) mercadoPanel.style.display = "none";
+      if (roupasPanel) roupasPanel.style.display = "none";
+    }
+    if (activePoi && (activePoi.kind === "banco" || activePoi.kind === "garagem") && !doorSeq && !busPassenger && (!driving || activePoi.kind === "garagem")) {
       poiPanel.style.display = 'flex';
-      if (activePoi.kind === 'mercado') {
-        btnPoiA.textContent = 'Lanche+Água (R$15)';
-        btnPoiB.textContent = 'Kit Reparo (R$40)';
+      if (activePoi.kind === 'banco') {
+        btnPoiA.textContent = 'Sacar R$50 (Itaú/Caixa)';
+        btnPoiB.textContent = 'Depositar R$50 (Nubank +10%)';
         btnPoiB.style.display = 'inline-block';
-      } else if (activePoi.kind === 'banco') {
-        btnPoiA.textContent = 'Sacar R$50';
-        btnPoiB.textContent = 'Depositar R$50';
-        btnPoiB.style.display = 'inline-block';
-      } else if (activePoi.kind === 'roupas') {
-        btnPoiA.textContent = 'Trocar Roupa';
-        btnPoiB.style.display = 'none';
       } else if (activePoi.kind === 'garagem') {
         btnPoiA.textContent = 'Reparar na Garagem';
         btnPoiB.textContent = 'Guardar & Descansar';
@@ -884,36 +1814,41 @@
       var nearStation = world.nearAnyStation ? world.nearAnyStation(ref.x, ref.z) : (nearPump || nearAir);
       var dShopD = dist2(ref.x, ref.z, world.zones.shop.x, world.zones.shop.z);
 
-      if (activeKind === 'bike') {
-        fuelPanel.style.display = 'none';
-        var showBikeAir = stopped && (nearAir || nearStation || dShopD < 8.5);
-        maintPanel.style.display = showBikeAir ? 'flex' : 'none';
-        btnOil.style.display = 'none';
-        btnWater.style.display = 'none';
-        btnRepair.style.display = 'none';
-        if (btnRest) btnRest.style.display = 'none';
-        btnAir.style.display = showBikeAir ? 'inline-block' : 'none';
-        btnAir.textContent = 'Encher Pneu';
+      if (activeKind === "bike") {
+        // Bikes never show car workshop options (Oficina options require entering by car!)
+        fuelPanel.style.display = "none";
+        var showBikeAir = stopped && nearAir;
+        maintPanel.style.display = showBikeAir ? "flex" : "none";
+        btnOil.style.display = "none";
+        btnWater.style.display = "none";
+        btnRepair.style.display = "none";
+        if (btnRest) btnRest.style.display = "none";
+        btnAir.style.display = showBikeAir ? "inline-block" : "none";
+        btnAir.textContent = "Encher Pneu";
       } else {
-        var isMoto = activeKind === 'moto';
+        var isMoto = activeKind === "moto";
+        var isCarNow = activeKind === "uno" || activeKind === "car";
+        var inShopCar = stopped && isCarNow && dShopD < 8.5;
         var showFuel = stopped && nearPump;
-        var showOil = stopped && (nearPump || nearStation || dShopD < 8.5);
-        var showAir = stopped && (nearAir || nearStation || dShopD < 8.5);
-        var showRep = stopped && (activeKind === 'uno' || activeKind === 'car') && dShopD < 8.5 && needsCarRepair(svc.target);
-        fuelPanel.style.display = showFuel ? 'flex' : 'none';
-        btnFuel10.textContent = isMoto ? '+5 L' : '+10 L';
-        btnFuel20.textContent = isMoto ? '+10 L' : '+20 L';
-        btnFuelFull.textContent = 'Encher Tanque';
-        maintPanel.style.display = (showOil || showAir || showRep) ? 'flex' : 'none';
-        btnOil.style.display = showOil ? 'inline-block' : 'none';
-        btnOil.textContent = isMoto ? 'Óleo Moto (R$25)' : 'Óleo (R$35)';
-        btnWater.style.display = (stopped && (activeKind === 'uno' || activeKind === 'car') && (dShopD < 8.5 || nearStation)) ? 'inline-block' : 'none';
-        btnRepair.style.display = showRep ? 'inline-block' : 'none';
-        if (btnRest) btnRest.style.display = 'none';
-        btnAir.style.display = showAir ? 'inline-block' : 'none';
-        btnAir.textContent = 'Calibrar Pneus';
+        var showOil = inShopCar || (stopped && (nearPump || nearStation));
+        var showAir = inShopCar || (stopped && (nearAir || nearStation));
+        var showRep = inShopCar && needsCarRepair(svc.target);
+        var showWater = inShopCar || (stopped && isCarNow && nearStation);
+        var showRestCar = inShopCar;
+        fuelPanel.style.display = showFuel ? "flex" : "none";
+        btnFuel10.textContent = isMoto ? "+5 L" : "+10 L";
+        btnFuel20.textContent = isMoto ? "+10 L" : "+20 L";
+        btnFuelFull.textContent = "Encher Tanque";
+        maintPanel.style.display = (showOil || showAir || showRep || showWater || showRestCar) ? "flex" : "none";
+        btnOil.style.display = showOil ? "inline-block" : "none";
+        btnOil.textContent = isMoto ? "Óleo Moto (R$25)" : "Óleo (R$35)";
+        btnWater.style.display = showWater ? "inline-block" : "none";
+        btnRepair.style.display = showRep ? "inline-block" : "none";
+        if (btnRest) btnRest.style.display = showRestCar ? "inline-block" : "none";
+        btnAir.style.display = showAir ? "inline-block" : "none";
+        btnAir.textContent = "Calibrar Pneus";
       }
-      promptBar.style.display = 'none';
+            promptBar.style.display = 'none';
       return;
     }
 
@@ -923,37 +1858,43 @@
     var nearAirW = world.nearAnyAir(mech.state.x, mech.state.z);
     var dShop = dist2(mech.state.x, mech.state.z, world.zones.shop.x, world.zones.shop.z);
 
-    var showEnter = !!cand && !doorSeq;
-    var showHood = dUno < 4.8 && !doorSeq;
+    var nearRemoteCar = (!driving && !doorSeq && mp && mp.getNearestRemoteCar) ? mp.getNearestRemoteCar(mech.state.x, mech.state.z, 4.8) : null;
+    var showEnter = (!!busPassenger || !!cand || !!nearRemoteCar) && !doorSeq && !(mp && mp.isPassenger && mp.isPassenger());
+    var showHood = dUno < 4.8 && !doorSeq && !busPassenger;
     promptBar.style.display = started && (showEnter || showHood) ? 'flex' : 'none';
     btnEnter.style.display = showEnter ? 'inline-block' : 'none';
-    if (cand) {
+    if (busPassenger) {
+      btnEnter.textContent = "Descer do Ônibus (E)";
+    } else if (!cand && nearRemoteCar) {
+      btnEnter.textContent = "Carona: " + nearRemoteCar.data.name + " (E)";
+    } else if (cand) {
       var cm = cand.target && cand.target.model;
       btnEnter.textContent = cand.kind === 'uno' ? 'Entrar no Uno (E)'
+        : cand.kind === 'bus_drive' ? 'Dirigir Ônibus (E)'
+        : cand.kind === 'bus_ride' ? 'Viajar no Ônibus (E)'
         : cand.kind === 'bike' ? 'Pegar Bicicleta (E)'
         : cand.kind === 'moto' ? 'Pegar Moto (E)'
-        : cm === 'bus' ? 'Pegar Ônibus (E)'
+        : cm === 'bus' ? 'Dirigir Ônibus (E)'
         : cm === 'tractor' ? 'Pegar Trator (E)'
         : cm === 'trike' ? 'Pegar Triciclo (E)'
+        : cm === "gol_gti" ? "Pegar Gol GTI (E)"
+        : cm === "uno_1994" ? "Pegar Uno 1994 (E)"
+        : cm === "carro_de_som" ? "Pegar Carro de Som (E)"
+        : cm === "saveiro" ? "Pegar Saveiro (E)"
         : cm === 'police' ? 'Pegar Viatura (E)'
         : 'Pegar Carro (E)';
     }
     btnHood.style.display = showHood ? 'inline-block' : 'none';
     btnHood.textContent = s.hoodOpen ? 'Fechar Capô' : 'Abrir Capô';
 
-    var showRest = dShop < 9.5;
-    var showMaint = started && !doorSeq && (s.hoodOpen || (showRest && dUno < 8.5) || nearAirW || showRest);
-    maintPanel.style.display = showMaint ? 'flex' : 'none';
-    btnOil.style.display = (s.hoodOpen || dShop < 9.5) ? 'inline-block' : 'none';
-    btnOil.textContent = 'Óleo (R$35)';
-    btnWater.style.display = (s.hoodOpen || dShop < 9.5) ? 'inline-block' : 'none';
-    btnRepair.style.display = (dShop < 9.5 && needsCarRepair(s)) ? 'inline-block' : 'none';
-    if (btnRest) btnRest.style.display = showRest ? 'inline-block' : 'none';
-    btnAir.style.display = (dUno < 5.0 || nearAirW || dShop < 9.5) ? 'inline-block' : 'none';
-    btnAir.textContent = 'Calibrar Pneu';
-    fuelPanel.style.display = started && !doorSeq && nearPumpW ? 'flex' : 'none';
-    btnFuel10.textContent = '+10 L';
-    btnFuel20.textContent = '+20 L';
+    // Workshop AND fuel options ONLY appear when inside a fuel-powered vehicle!
+    maintPanel.style.display = "none";
+    btnOil.style.display = "none";
+    btnWater.style.display = "none";
+    btnRepair.style.display = "none";
+    btnAir.style.display = "none";
+    if (btnRest) btnRest.style.display = "none";
+    fuelPanel.style.display = 'none';
   }
 
   // Drive physics for ANY hijacked car, moto, or bicycle!
@@ -969,8 +1910,8 @@
     var isHeavy = isBus || isTractor;
     var flatPenalty = (isCar && v.flatTire) ? 0.56 : 1.0;
     var dmgPenalty = isCar ? Math.max(0.45, 1 - (v.damage || 0) * 0.0045) : 1.0;
-    var baseMax = isBike ? 9.0 : isMoto ? 22.5 : isBus ? 14.5 : isTractor ? 10.5 : isTrike ? 15.8 : 18.5;
-    var baseAcc = isBike ? 5.2 : isMoto ? 10.5 : isBus ? 5.4 : isTractor ? 4.8 : isTrike ? 7.6 : 7.8;
+    var baseMax = isBike ? 13.5 : isMoto ? 38.0 : isBus ? 24.0 : isTractor ? 15.5 : isTrike ? 26.0 : (v.model === 'gol_gti' ? 38.0 : 34.5);
+    var baseAcc = isBike ? 8.5 : isMoto ? 20.0 : isBus ? 10.0 : isTractor ? 8.0 : isTrike ? 13.5 : (v.model === 'gol_gti' ? 18.5 : 16.5);
     var maxSp = baseMax * flatPenalty * dmgPenalty;
     var accel = baseAcc * flatPenalty;
     var thr = 0, brk = false, hb = false;
@@ -1002,8 +1943,8 @@
         skidAmt = Math.max(skidAmt, burnout * 0.7);
       }
       hs.speed += accel * dt;
-    } else if (!hs.airborne && thr < 0 && canRun && hs.speed > -(isBike ? 3.0 : isBus ? 5.2 : 7.0)) {
-      hs.speed -= (isBike ? 4.2 : isHeavy ? 4.6 : 6.4) * dt;
+    } else if (!hs.airborne && thr < 0 && canRun && hs.speed > -(isBike ? 5.5 : isBus ? 9.0 : 12.5)) {
+      hs.speed -= (isBike ? 7.0 : isHeavy ? 8.5 : 11.8) * dt;
     } else if (!hs.airborne && brk) {
       var d = (hb ? 18 : 14) * dt;
       if (Math.abs(hs.speed) > 2.6) skidAmt = Math.min(1, Math.abs(hs.speed) / 11);
@@ -1070,7 +2011,7 @@
       sound.updateEngine(false, 0, 0);
       if (sound.updateScreech) sound.updateScreech(skidAmt * 0.35);
     } else {
-      sound.updateEngine(canRun, Math.min(1, Math.abs(hs.speed) / (isMoto ? 20 : 24) + burnout * 0.55), thr > 0 ? 1 : 0);
+      sound.updateEngine(canRun, Math.min(1, Math.abs(hs.speed) / (isMoto ? 32 : 30) + burnout * 0.55), thr > 0 ? 1 : 0);
       if (sound.updateScreech) sound.updateScreech(Math.max(burnout * 0.85, skidAmt * 0.85));
     }
 
@@ -1244,17 +2185,144 @@
     }
   }
 
+  // === Profile Customization (Name + Outfit Color, saved & synced online) ===
+  var startNameInput = $('start-name-input');
+  var cfgNameInput = $('cfg-name-input');
+  var btnCfgSaveName = $('btn-cfg-save-name');
+  var startSwatchHost = $('start-outfit-swatches');
+  var cfgSwatchHost = $('cfg-outfit-swatches');
+  var MP_NAME_STORAGE_KEY = 'oficina_uno_mp_name_v1';
+
+  function toCssHex(num) {
+    return '#' + ('000000' + (num >>> 0).toString(16)).slice(-6);
+  }
+  function getStoredPlayerName() {
+    try { return (localStorage.getItem(MP_NAME_STORAGE_KEY) || '').trim(); } catch (_e) { return ''; }
+  }
+  function syncProfileInputs() {
+    var curName = getStoredPlayerName() || (mp && mp.getStatus ? mp.getStatus().selfName : '');
+    if (curName === 'Você') curName = '';
+    if (startNameInput && document.activeElement !== startNameInput) startNameInput.value = curName;
+    if (cfgNameInput && document.activeElement !== cfgNameInput) cfgNameInput.value = curName;
+    if (mpNameInput && document.activeElement !== mpNameInput) mpNameInput.value = curName;
+  }
+  function applyOutfitSelection(idx, announce) {
+    if (!outfits[idx]) return;
+    outfitIdx = idx;
+    var o = outfits[outfitIdx];
+    if (mech.setOutfit) mech.setOutfit(o.overall, o.shirt, o.cap);
+    refreshOutfitSwatches();
+    saveGame(true);
+    if (mp && mp.sendState) {
+      mp.sendState({
+        x: mech.state.x, y: mech.state.y || 0, z: mech.state.z, yaw: mech.state.yaw || 0,
+        speed: mech.state.speed || 0,
+        crouching: !!(mech.isCrouching && mech.isCrouching()),
+        airborne: !!mech.state.airborne,
+        weapon: weapons.equipped || null,
+        dead: !!playerDead,
+        driving: !!driving,
+        vehicleKind: driving ? (activeKind === "uno" ? "car" : (hijacked ? hijacked.kind : "car")) : null,
+        vehicleModel: driving ? (activeKind === "uno" ? "uno" : (hijacked ? hijacked.model : "car")) : null,
+        vehicleColor: (driving && activeKind === "uno") ? 0x5E1418 : 0x334155,
+        vehX: driving ? (activeKind === "uno" ? uno.state.x : (hijacked ? hijacked.x : mech.state.x)) : mech.state.x,
+        vehY: driving ? (activeKind === "uno" ? uno.state.y : (hijackedState.y || 0)) : (mech.state.y || 0),
+        vehZ: driving ? (activeKind === "uno" ? uno.state.z : (hijacked ? hijacked.z : mech.state.z)) : mech.state.z,
+        vehYaw: driving ? (activeKind === "uno" ? uno.state.yaw : (hijacked ? hijacked.yaw : mech.state.yaw)) : (mech.state.yaw || 0),
+        vehSpeed: driving ? (activeKind === "uno" ? uno.state.speed : hijackedState.speed) : 0,
+        outfit: { overall: o.overall, shirt: o.shirt, cap: o.cap },
+      }, true);
+    }
+    if (announce) showMsg('Roupa: ' + o.name, 1.8);
+  }
+  function buildSwatchButtons(host) {
+    if (!host) return;
+    host.innerHTML = '';
+    for (var i = 0; i < outfits.length; i++) {
+      (function (idx) {
+        var o = outfits[idx];
+        var btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'outfit-swatch' + (idx === outfitIdx ? ' active' : '');
+        btn.title = o.name;
+        btn.setAttribute('data-outfit-idx', String(idx));
+        var topS = document.createElement('span');
+        topS.style.background = toCssHex(o.shirt);
+        var botS = document.createElement('span');
+        botS.style.background = toCssHex(o.overall);
+        btn.appendChild(topS);
+        btn.appendChild(botS);
+        btn.addEventListener('click', function () {
+          sound.unlock();
+          sound.playBeep(760, 0.08);
+          applyOutfitSelection(idx, started);
+        });
+        host.appendChild(btn);
+      })(i);
+    }
+  }
+  function refreshOutfitSwatches() {
+    var nodes = document.querySelectorAll('.outfit-swatch');
+    for (var i = 0; i < nodes.length; i++) {
+      var ni = Number(nodes[i].getAttribute('data-outfit-idx'));
+      if (ni === outfitIdx) nodes[i].classList.add('active');
+      else nodes[i].classList.remove('active');
+    }
+  }
+  function saveProfileName(raw, silent) {
+    var nm = String(raw || '').trim().slice(0, 16);
+    if (!nm) return false;
+    try { localStorage.setItem(MP_NAME_STORAGE_KEY, nm); } catch (_e) {}
+    if (mp && mp.setPlayerName) mp.setPlayerName(nm);
+    if (startNameInput) startNameInput.value = nm;
+    if (cfgNameInput) cfgNameInput.value = nm;
+    if (mpNameInput) mpNameInput.value = nm;
+    if (!silent) showMsg('Nome salvo: ' + nm, 1.8);
+    return true;
+  }
+
+  buildSwatchButtons(startSwatchHost);
+  buildSwatchButtons(cfgSwatchHost);
+  syncProfileInputs();
+
+  if (btnCfgSaveName && cfgNameInput) {
+    btnCfgSaveName.addEventListener('click', function () {
+      sound.unlock();
+      if (saveProfileName(cfgNameInput.value, false) && typeof renderMpPlayers === 'function') {
+        renderMpPlayers();
+      }
+    });
+    cfgNameInput.addEventListener('keydown', function (e) {
+      e.stopPropagation();
+      if (e.key === 'Enter') {
+        saveProfileName(cfgNameInput.value, false);
+        cfgNameInput.blur();
+      }
+    });
+  }
+  if (startNameInput) {
+    startNameInput.addEventListener('keydown', function (e) {
+      e.stopPropagation();
+      if (e.key === 'Enter') startNameInput.blur();
+    });
+  }
+
   // === Controls Binding ===
   $('btn-play').addEventListener('click', function () {
     sound.unlock();
+    if (startNameInput && startNameInput.value.trim()) {
+      saveProfileName(startNameInput.value, true);
+    }
     started = true;
     startOverlay.classList.add('hidden');
     if (savedDrivingUno) {
       driving = true;
       activeKind = 'uno';
-      mech.setVisible(false);
+      carCamMode = 'fp'; fpLookYaw = 0; fpLookPitch = 0;
+      if (cockpit) cockpit.resetLook();
+      mech.setVisible(false); syncMechWeapon();
       camYaw = uno.state.yaw;
-      camDist = 6.2;
+      camDist = 6.0;
       savedDrivingUno = false;
       showMsg('Progresso restaurado — você está no seu Fiat Uno-S!', 3.2);
     } else if (savedRestored) {
@@ -1275,6 +2343,36 @@
   if (btnRest) btnRest.addEventListener('click', doRest);
   btnPoiA.addEventListener('click', function () { handlePoiAction(0); });
   btnPoiB.addEventListener('click', function () { handlePoiAction(1); });
+  function bindClick(id, fn) { var el = $(id); if (el) el.addEventListener('click', fn); }
+  // Loja de Conveniência (Posto Sol)
+  bindClick('btn-cv-monster',  function () { buyStoreItem('cv_monster'); });
+  bindClick('btn-cv-mango',    function () { buyStoreItem('cv_mango'); });
+  bindClick('btn-cv-redbull',  function () { buyStoreItem('cv_redbull'); });
+  bindClick('btn-cv-coca',     function () { buyStoreItem('cv_coca'); });
+  bindClick('btn-cv-doritos',  function () { buyStoreItem('cv_doritos'); });
+  bindClick('btn-cv-snickers', function () { buyStoreItem('cv_snickers'); });
+  bindClick('btn-cv-coffee',   function () { buyStoreItem('cv_coffee'); });
+  bindClick('btn-cv-water',    function () { buyStoreItem('cv_water'); });
+  bindClick('btn-cv-oil',      function () { buyStoreItem('cv_oil'); });
+  // Mercado
+  bindClick('btn-mk-coca',     function () { buyStoreItem('mk_coca'); });
+  bindClick('btn-mk-guarana',  function () { buyStoreItem('mk_guarana'); });
+  bindClick('btn-mk-arroz',    function () { buyStoreItem('mk_arroz'); });
+  bindClick('btn-mk-feijao',   function () { buyStoreItem('mk_feijao'); });
+  bindClick('btn-mk-doritos',  function () { buyStoreItem('mk_doritos'); });
+  bindClick('btn-mk-lacta',    function () { buyStoreItem('mk_lacta'); });
+  bindClick('btn-mk-oreo',     function () { buyStoreItem('mk_oreo'); });
+  bindClick('btn-mk-leite',    function () { buyStoreItem('mk_leite'); });
+  bindClick('btn-mk-crystal',  function () { buyStoreItem('mk_crystal'); });
+  bindClick('btn-mk-redbull',  function () { buyStoreItem('mk_redbull'); });
+  bindClick('btn-mk-bosch',    function () { buyStoreItem('mk_bosch'); });
+  // Loja de Roupas
+  bindClick('btn-rp-nike',    function () { buyBrandOutfit('Nike Tech', 0, 180); });
+  bindClick('btn-rp-adidas',  function () { buyBrandOutfit('Adidas Classic', 1, 150); });
+  bindClick('btn-rp-puma',    function () { buyBrandOutfit('Puma Street', 2, 140); });
+  bindClick('btn-rp-lacoste', function () { buyBrandOutfit('Lacoste Polo', 3, 210); });
+  bindClick('btn-rp-tommy',   function () { buyBrandOutfit('Tommy Hilfiger', 4, 195); });
+  bindClick('btn-rp-reserva', function () { buyBrandOutfit('Reserva Casual', 5, 165); });
   $('btn-fuel-10').addEventListener('click', function () {
     doFuel(activeKind === 'moto' ? 5 : 10); saveGame(true);
   });
@@ -1289,12 +2387,78 @@
     syncUI();
     saveGame(true);
   });
-  $('btn-horn').addEventListener('pointerdown', function (e) { e.stopPropagation(); sound.unlock(); sound.playHorn(); });
+  if (btnCamMode) btnCamMode.addEventListener('click', function (e) { e.stopPropagation(); sound.unlock(); toggleCarCamMode(); });
+  $('btn-horn').addEventListener('pointerdown', function (e) {
+    e.stopPropagation(); sound.unlock(); sound.playHorn();
+    if (cockpit && isFirstPersonActive()) cockpit.triggerHorn();
+  });
   if (btnJump) btnJump.addEventListener('pointerdown', function (e) { e.preventDefault(); e.stopPropagation(); doJump(); });
   if (btnCrouch) btnCrouch.addEventListener('pointerdown', function (e) { e.preventDefault(); e.stopPropagation(); doCrouch(); });
   if (btnPunch) btnPunch.addEventListener('pointerdown', function (e) { e.preventDefault(); e.stopPropagation(); doPunch(); });
   if (btnPush) btnPush.addEventListener('pointerdown', function (e) { e.preventDefault(); e.stopPropagation(); doPush(); });
   if (btnCarry) btnCarry.addEventListener('pointerdown', function (e) { e.preventDefault(); e.stopPropagation(); doCarryToggle(); });
+  if (btnWeapon) btnWeapon.addEventListener("pointerdown", function (e) { e.preventDefault(); e.stopPropagation(); cycleWeapon(); });
+  if (hudWeapon) hudWeapon.addEventListener("click", function (e) { e.stopPropagation(); cycleWeapon(); });
+  if (btnShoot) {
+    btnShoot.addEventListener("pointerdown", function (e) { e.preventDefault(); e.stopPropagation(); shootHeld = true; doShoot(); });
+    window.addEventListener("pointerup", function () { shootHeld = false; });
+    window.addEventListener("pointercancel", function () { shootHeld = false; });
+  }
+  if (btnRespawn) btnRespawn.addEventListener("click", respawnPlayer);
+  if (btnLeaveRide) btnLeaveRide.addEventListener("click", function () { if (mp) mp.leaveRide(); });
+  if (btnMp && mpModal) {
+    btnMp.addEventListener("click", function () {
+      sound.unlock();
+      if (mp && mpNameInput) mpNameInput.value = mp.getStatus().selfName || "";
+      renderMpStatus();
+      renderMpPlayers();
+      mpModal.style.display = "flex";
+    });
+  }
+  if (btnCloseMp && mpModal) btnCloseMp.addEventListener("click", function () { mpModal.style.display = "none"; });
+  if (mpModal) mpModal.addEventListener("click", function (e) { if (e.target === mpModal) mpModal.style.display = "none"; });
+  if (btnMpSaveName && mpNameInput) {
+    btnMpSaveName.addEventListener("click", function () {
+      if (!mp) return;
+      var nm = mpNameInput.value.trim();
+      if (!nm) return;
+      saveProfileName(nm, false);
+      renderMpPlayers();
+    });
+  }
+  if (btnMpSendChat && mpChatInput) {
+    var sendChatAction = function () {
+      if (!mp) return;
+      var txt = mpChatInput.value.trim();
+      if (!txt) return;
+      mp.sendChat(txt);
+      mpChatInput.value = "";
+    };
+    btnMpSendChat.addEventListener("click", sendChatAction);
+    mpChatInput.addEventListener("keydown", function (e) {
+      e.stopPropagation();
+      if (e.key === "Enter") sendChatAction();
+    });
+  }
+  if (btnMpLeaveGrp) {
+    btnMpLeaveGrp.addEventListener("click", function () {
+      if (mp) mp.leaveGroup();
+      showMsg("Você saiu do grupo.", 1.6);
+      renderMpPlayers();
+    });
+  }
+  var emoteBtns = document.querySelectorAll(".mp-emote-btn");
+  for (var ei = 0; ei < emoteBtns.length; ei++) {
+    (function (b) {
+      b.addEventListener("click", function () {
+        if (mp) mp.sendChat(b.getAttribute("data-msg") || "E aí!");
+      });
+    })(emoteBtns[ei]);
+  }
+  if (btnBuyPistol) btnBuyPistol.addEventListener("click", function () { buyWeaponOrAmmo("pistol"); });
+  if (btnBuyShotgun) btnBuyShotgun.addEventListener("click", function () { buyWeaponOrAmmo("shotgun"); });
+  if (btnBuySmg) btnBuySmg.addEventListener("click", function () { buyWeaponOrAmmo("smg"); });
+  if (btnBuyHeal) btnBuyHeal.addEventListener("click", buyHealItem);
 
   function handleToggleMute() {
     sound.unlock();
@@ -1314,9 +2478,56 @@
   btnMute.addEventListener('click', handleToggleMute);
   btnQuality.addEventListener('click', handleToggleQuality);
 
-  if (btnSettings && settingsModal) {
+  function openMusicModal() {
+    sound.unlock();
+    if (settingsModal) settingsModal.style.display = "none";
+    if (musicModal) musicModal.style.display = "flex";
+    renderMusicList();
+  }
+  if (btnMusic) btnMusic.addEventListener("click", openMusicModal);
+  if (btnOpenMusic) btnOpenMusic.addEventListener("click", openMusicModal);
+  if (btnCloseMusic && musicModal) {
+    btnCloseMusic.addEventListener("click", function () { musicModal.style.display = "none"; });
+  }
+  if (musicModal) {
+    musicModal.addEventListener("click", function (e) {
+      if (e.target === musicModal) musicModal.style.display = "none";
+    });
+  }
+  if (btnMusicUpload && musicFileInput) {
+    btnMusicUpload.addEventListener("click", function () {
+      sound.unlock();
+      musicFileInput.value = "";
+      musicFileInput.click();
+    });
+    musicFileInput.addEventListener("change", function () {
+      addUploadedMusicFiles(musicFileInput.files);
+    });
+  }
+  if (btnMusicClear) {
+    btnMusicClear.addEventListener("click", function () {
+      for (var i = 0; i < musicTracks.length; i++) {
+        try { URL.revokeObjectURL(musicTracks[i].url); } catch (_e) {}
+      }
+      musicTracks.length = 0;
+      clearTracksDB();
+      renderMusicList();
+      assignTracksToCars();
+      showMsg("Lista de músicas limpa.", 1.8);
+    });
+  }
+  if (musicVolumeEl) {
+    musicVolumeEl.addEventListener("input", function () {
+      musicVolume = Math.max(0, Math.min(1, Number(musicVolumeEl.value) / 100));
+      if (musicVolLbl) musicVolLbl.textContent = Math.round(musicVolume * 100) + "%";
+    });
+  }
+  loadTracksFromDB();
+    if (btnSettings && settingsModal) {
     btnSettings.addEventListener('click', function () {
       sound.unlock();
+      syncProfileInputs();
+      refreshOutfitSwatches();
       settingsModal.style.display = 'flex';
     });
   }
@@ -1447,20 +2658,37 @@
   }
 
   var lookId = null, lx = 0, ly = 0;
+  var lookDownX = 0, lookDownY = 0, lookMoved = false;
   renderer.domElement.addEventListener('pointerdown', function (e) {
+    lookDownX = e.clientX; lookDownY = e.clientY; lookMoved = false;
     sound.unlock(); lookId = e.pointerId; lx = e.clientX; ly = e.clientY;
   });
   window.addEventListener('pointermove', function (e) {
     if (e.pointerId !== lookId || !started) return;
-    camYaw -= (e.clientX - lx) * 0.0055;
-    camPitch = Math.max(0.06, Math.min(0.95, camPitch + (e.clientY - ly) * 0.0045));
+    if (Math.hypot(e.clientX - lookDownX, e.clientY - lookDownY) > 10) lookMoved = true;
+    if (isFirstPersonActive()) {
+      fpLookYaw = Math.max(-1.25, Math.min(1.25, fpLookYaw - (e.clientX - lx) * 0.0048));
+      fpLookPitch = Math.max(-0.32, Math.min(0.38, fpLookPitch - (e.clientY - ly) * 0.0038));
+    } else {
+      camYaw -= (e.clientX - lx) * 0.0055;
+      camPitch = Math.max(0.06, Math.min(0.95, camPitch + (e.clientY - ly) * 0.0045));
+    }
     lx = e.clientX; ly = e.clientY;
     lastMouseLook = elapsed;
   });
-  window.addEventListener('pointerup', function (e) { if (e.pointerId === lookId) lookId = null; });
+  window.addEventListener("pointerup", function (e) {
+    if (e.pointerId === lookId) {
+      if (started && !driving && !playerDead && !lookMoved && weapons.equipped && e.target === renderer.domElement) {
+        doShoot();
+      }
+      lookId = null;
+    }
+  });
   window.addEventListener('pointercancel', function (e) { if (e.pointerId === lookId) lookId = null; });
 
   window.addEventListener('keydown', function (e) {
+    var tgtTag = e.target && e.target.tagName ? e.target.tagName.toUpperCase() : '';
+    if (tgtTag === 'INPUT' || tgtTag === 'TEXTAREA') return;
     if (['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Space'].indexOf(e.code) >= 0) e.preventDefault();
     var first = !keys[e.code];
     keys[e.code] = true;
@@ -1469,10 +2697,19 @@
     if (e.code === 'KeyE') toggleEnterCar();
     else if (e.code === 'KeyC') toggleHood();
     else if (e.code === 'KeyL' && driving) { uno.state.lightsOn = !uno.state.lightsOn; syncUI(); }
-    else if (e.code === 'KeyH' && driving) sound.playHorn();
+    else if (e.code === 'KeyH' && driving) {
+      sound.playHorn();
+      if (cockpit && isFirstPersonActive()) cockpit.triggerHorn();
+    }
+    else if (e.code === 'KeyV' && driving) toggleCarCamMode();
     else if (!driving && e.code === 'Space') doJump();
     else if (!driving && e.code === 'KeyX') doCrouch();
-    else if (!driving && e.code === 'KeyF') doPunch();
+    else if (!driving && e.code === "KeyF") { if (weapons.equipped) doShoot(); else doPunch(); }
+    else if (!driving && e.code === "Tab") { e.preventDefault(); cycleWeapon(); }
+    else if (!driving && e.code === "Digit1") selectWeapon(null);
+    else if (!driving && e.code === "Digit2") selectWeapon("pistol");
+    else if (!driving && e.code === "Digit3") selectWeapon("shotgun");
+    else if (!driving && e.code === "Digit4") selectWeapon("smg");
     else if (!driving && e.code === 'KeyG') doPush();
     else if (!driving && e.code === 'KeyQ') doCarryToggle();
   });
@@ -1585,6 +2822,19 @@
     ctx.lineTo(toMX(br.x2), toMY(br.z));
     ctx.stroke();
 
+    // Draw blue Bus Stop markers (Pontos de Ônibus)
+    var bStops = world.getBusStops ? world.getBusStops() : [];
+    for (var bsi = 0; bsi < bStops.length; bsi++) {
+      var bs = bStops[bsi];
+      var bsx = toMX(bs.x), bsy = toMY(bs.z);
+      if (bsx < 2 || bsx > W - 2 || bsy < 2 || bsy > H - 2) continue;
+      ctx.fillStyle = "#0284c7";
+      ctx.fillRect(bsx - 2.6, bsy - 2.6, 5.2, 5.2);
+      ctx.strokeStyle = "#facc15";
+      ctx.lineWidth = 0.9;
+      ctx.strokeRect(bsx - 2.6, bsy - 2.6, 5.2, 5.2);
+    }
+
     // Draw traffic vehicle dots
     var vehs = traffic.getVehicles ? traffic.getVehicles() : [];
     for (var vi = 0; vi < vehs.length; vi++) {
@@ -1592,7 +2842,11 @@
       if (v.playerDriven) continue;
       var vx = toMX(v.x), vy = toMY(v.z);
       if (vx < 2 || vx > W - 2 || vy < 2 || vy > H - 2) continue;
-      if (v.isPolice) {
+      if (v.hasSoundSystem) {
+        ctx.fillStyle = Math.floor(elapsed * 6 + vi) % 2 === 0 ? "#ec4899" : "#facc15";
+        ctx.beginPath(); ctx.arc(vx, vy, 3.2, 0, Math.PI * 2); ctx.fill();
+        ctx.strokeStyle = "#ffffff"; ctx.lineWidth = 0.8; ctx.stroke();
+      } else       if (v.isPolice) {
         ctx.fillStyle = Math.floor(elapsed * 8) % 2 === 0 ? '#3b82f6' : '#ef4444';
         ctx.fillRect(vx - 2.6, vy - 2.6, 5.2, 5.2);
       } else if (v.model === 'bus') {
@@ -1610,7 +2864,17 @@
       }
     }
 
-    // Draw color-coded POI badges (Oficina, Posto, Mercado, Banco, Roupas, Garagem)
+    // Draw dismounted uniformed police officers on minimap
+    var cops = traffic.getPoliceOfficers ? traffic.getPoliceOfficers() : [];
+    for (var ci = 0; ci < cops.length; ci++) {
+      var copM = cops[ci];
+      if (copM.fallen) continue;
+      var cxM = toMX(copM.x), cyM = toMY(copM.z);
+      if (cxM < 2 || cxM > W - 2 || cyM < 2 || cyM > H - 2) continue;
+      ctx.fillStyle = Math.floor(elapsed * 10 + ci) % 2 === 0 ? "#ef4444" : "#38bdf8";
+      ctx.beginPath(); ctx.arc(cxM, cyM, 2.3, 0, Math.PI * 2); ctx.fill();
+    }
+        // Draw color-coded POI badges (Oficina, Posto, Mercado, Banco, Roupas, Garagem)
     var poiList = world.getPOIs ? world.getPOIs() : [];
     var poiStyle = {
       oficina: { bg: '#f2b705', ch: 'O', fg: '#191410' },
@@ -1619,6 +2883,7 @@
       banco:   { bg: '#38bdf8', ch: 'B', fg: '#0c1f2e' },
       roupas:  { bg: '#ec4899', ch: 'R', fg: '#ffffff' },
       garagem: { bg: '#f97316', ch: 'G', fg: '#ffffff' },
+      armas:   { bg: '#dc2626', ch: 'A', fg: '#ffffff' },
     };
     ctx.font = 'bold 8px sans-serif';
     ctx.textAlign = 'center';
@@ -1634,7 +2899,23 @@
       ctx.fillText(st.ch, sx, sy + 0.4);
     }
 
-    // Draw player's Fiat Uno-S burgundy blip when walking or driving another vehicle
+    // Draw online multiplayer players on minimap
+    if (mp && mp.getPlayers) {
+      var mpSt = mp.getStatus();
+      var mpList = mp.getPlayers();
+      for (var mi = 0; mi < mpList.length; mi++) {
+        var rmp = mpList[mi];
+        var mxP = toMX(rmp.data.driving ? rmp.vx : rmp.x);
+        var myP = toMY(rmp.data.driving ? rmp.vz : rmp.z);
+        if (mxP < 3 || mxP > W - 3 || myP < 3 || myP > H - 3) continue;
+        var inMyGrp = !!(mpSt.groupId && rmp.data.groupId === mpSt.groupId);
+        ctx.fillStyle = inMyGrp ? "#4ade80" : "#22d3ee";
+        ctx.beginPath(); ctx.arc(mxP, myP, 3.6, 0, Math.PI * 2); ctx.fill();
+        ctx.strokeStyle = inMyGrp ? "#fef08a" : "#083344";
+        ctx.lineWidth = 1.2; ctx.stroke();
+      }
+    }
+        // Draw player's Fiat Uno-S burgundy blip when walking or driving another vehicle
     if (activeKind !== 'uno') {
       var ux = Math.max(6, Math.min(W - 6, toMX(uno.state.x)));
       var uy = Math.max(6, Math.min(H - 6, toMY(uno.state.z)));
@@ -1667,6 +2948,14 @@
     var dt = Math.min(0.05, Math.max(0.001, (now - lastTime) * 0.001));
     lastTime = now;
     elapsed += dt;
+    if (shootCd > 0) shootCd = Math.max(0, shootCd - dt);
+    if (dmgFlashTimer > 0) {
+      dmgFlashTimer = Math.max(0, dmgFlashTimer - dt);
+      if (dmgFlashEl && dmgFlashTimer <= 0) dmgFlashEl.style.opacity = "0";
+    }
+    if (shootHeld && !driving && !playerDead && weapons.equipped === "smg" && shootCd <= 0) {
+      doShoot();
+    }
 
     var keySteer = ((keys.KeyA || keys.ArrowLeft) ? 1 : 0) - ((keys.KeyD || keys.ArrowRight) ? 1 : 0);
     var drvInput = {
@@ -1688,7 +2977,7 @@
           var crouchIn = doorSeq.t > 0.30 ? Math.min(1, (doorSeq.t - 0.30) / 0.30) : 0;
           mech.setPose(px, world.groundY(px, pz), pz, uno.state.yaw - Math.PI / 2, crouchIn);
         } else {
-          mech.setVisible(false);
+          mech.setVisible(false); syncMechWeapon();
           if (!doorSeq.doorClosedPlayed) {
             doorSeq.doorClosedPlayed = true;
             uno.setDoorOpen(false);
@@ -1699,7 +2988,9 @@
         if (doorSeq.t >= 0.96) {
           mech.clearPose(); doorSeq = null;
           driving = true; activeKind = 'uno';
-          camYaw = uno.state.yaw; camDist = 6.2;
+          carCamMode = 'fp'; fpLookYaw = 0; fpLookPitch = 0;
+          if (cockpit) cockpit.resetLook();
+          camYaw = uno.state.yaw; camDist = 6.0;
           showMsg('Uno-S ligado! Espaço/Freio M. + Acel.: Queimar pneu!', 2.8);
           syncUI();
         }
@@ -1734,17 +3025,41 @@
         mz += rgtZ * joyVec.x - fwdZ * joyVec.y;
       }
       var isRunning = !!(keys.ShiftLeft || keys.ShiftRight || joyLen > 0.72);
-      mech.update(dt, mx, mz, isRunning, world, sound, uno, traffic);
+      if (!playerDead && !busPassenger && !(mp && mp.isPassenger && mp.isPassenger())) mech.update(dt, mx, mz, isRunning, world, sound, uno, traffic);
     }
 
     if (world.getNightFactor) uno.state.nightFactor = world.getNightFactor();
-    uno.update(dt, drvInput, started && activeKind === 'uno' && !doorSeq, world, traffic, sound, fx, liteMode);
+    uno.update(dt, drvInput, started && !playerDead && activeKind === 'uno' && !doorSeq, world, traffic, sound, fx, liteMode);
     if (hijacked && started && !doorSeq) {
       updateHijacked(dt, drvInput);
     }
+    if (busPassenger) {
+      mech.state.x = busPassenger.x;
+      mech.state.z = busPassenger.z;
+      mech.state.yaw = busPassenger.yaw;
+      mech.state.y = world.groundY(busPassenger.x, busPassenger.z);
+    }
 
+    if (uno.state.onFire && !uno.state.exploded) {
+      uno.state.fireTimer = (uno.state.fireTimer || 12) - dt;
+      if (Math.random() < 0.45 && fx && fx.spawnFirePuff) {
+        var ufx = uno.state.x - Math.sin(uno.state.yaw) * 1.1;
+        var ufz = uno.state.z - Math.cos(uno.state.yaw) * 1.1;
+        fx.spawnFirePuff(ufx, world.groundY(uno.state.x, uno.state.z) + 0.95, ufz, 1.0);
+        fx.spawnSmoke(ufx, world.groundY(uno.state.x, uno.state.z) + 1.45, ufz, 0, 1.8, 0, 0x1c1917, 0.35, 1.45, 0.68, 1.0);
+      }
+      if (uno.state.fireTimer <= 0) {
+        uno.state.onFire = false;
+        uno.state.engineBroken = true;
+        uno.state.damage = 100;
+        uno.state.speed = 0;
+        if (fx && fx.emitExplosion) fx.emitExplosion(uno.state.x, world.groundY(uno.state.x, uno.state.z) + 0.6, uno.state.z);
+        if (sound && sound.playCrash) sound.playCrash(1.0);
+        showMsg('O Uno-S explodiu! Repare na oficina.', 3.2);
+      }
+    }
     var focus = getActiveEntity();
-    var focusSpeed = activeKind === 'uno' ? uno.state.speed : (hijacked ? hijackedState.speed : mech.state.speed);
+    var focusSpeed = activeKind === 'uno' ? uno.state.speed : (hijacked ? hijackedState.speed : (busPassenger ? busPassenger.curSpeed : mech.state.speed));
     var focusYaw = focus.yaw || 0;
     world.updateChunks(focus.x, focus.z, liteMode || isSoftwareGl || isMobile, false);
     if (world.updateEnvironment) world.updateEnvironment(dt, focus.x, focus.z, sound);
@@ -1752,36 +3067,196 @@
     if (world.updatePlanes) world.updatePlanes(dt, focus.x, focus.z);
     if (world.updateProps) world.updateProps(dt, fx, sound);
     traffic.update(dt, focus.x, focus.z, focusYaw, focusSpeed, focus, mech.state, world, fx, sound);
+    if (world.updateDoors) {
+      var dActors = traffic.getDoorActors ? traffic.getDoorActors() : [];
+      dActors.push(mech.state);
+      world.updateDoors(dt, dActors);
+    }
+    var inSplashWater = !driving && !busPassenger && ((mech.isInPool && mech.isInPool()) || (mech.isInOcean && mech.isInOcean()));
+    if (inSplashWater && mech.state.speed > 0.25 && Math.random() < (mech.isSwimming && mech.isSwimming() ? 0.55 : 0.30)) {
+      fx.spawnSmoke(
+        mech.state.x + (Math.random() - 0.5) * 0.65,
+        (mech.isInPool && mech.isInPool()) ? 0.30 : -0.14,
+        mech.state.z + (Math.random() - 0.5) * 0.65,
+        (Math.random() - 0.5) * 0.7,
+        0.75,
+        (Math.random() - 0.5) * 0.7,
+        (mech.isSwimming && mech.isSwimming()) ? 0xe0f2fe : 0x67e8f9, 0.16, 0.52, 0.34, 0.68
+      );
+    }
+    updateSoundCarsAudio(focus);
     // Subtle water mist spray behind tires when driving fast in the rain
     if (driving && !liteMode && world.getWetness && world.getWetness() > 0.35 && Math.abs(focusSpeed) > 6.0 && Math.random() < 0.45) {
       var backX = focus.x + Math.sin(focusYaw) * 1.65;
       var backZ = focus.z + Math.cos(focusYaw) * 1.65;
-      fx.spawnSmoke(backX + (Math.random() - 0.5) * 1.1, 0.16, backZ + (Math.random() - 0.5) * 0.4, 0, 0.38, 0, 0xcbd5e1, 0.22, 0.95, 0.22, 0.42);
+      var sprayGroundY = Math.max(0, world.groundY(backX, backZ));
+      fx.spawnSmoke(backX + (Math.random() - 0.5) * 1.1, sprayGroundY + 0.16, backZ + (Math.random() - 0.5) * 0.4, 0, 0.38, 0, 0xcbd5e1, 0.22, 0.95, 0.22, 0.42);
     }
-    fx.update(dt);
+    if (mp) {
+      var localHostCar = driving ? (activeKind === "uno" ? { x: uno.state.x, y: uno.state.y, z: uno.state.z, yaw: uno.state.yaw, kind: "car" } : (hijacked ? { x: hijacked.x, y: hijackedState.y || 0, z: hijacked.z, yaw: hijacked.yaw, kind: hijacked.kind } : null)) : null;
+      var passPose = mp.getPassengerWorldPose ? mp.getPassengerWorldPose() : null;
+      if (passPose) {
+        mech.state.x = passPose.x;
+        mech.state.y = passPose.y;
+        mech.state.z = passPose.z;
+        mech.state.yaw = passPose.yaw;
+        focus = { x: passPose.carX, y: passPose.carY, z: passPose.carZ, yaw: passPose.yaw };
+      }
+      mp.update(dt, localHostCar);
+      var curO = outfits[outfitIdx] || outfits[0];
+      mp.sendState({
+        x: mech.state.x,
+        y: mech.state.y || 0,
+        z: mech.state.z,
+        yaw: mech.state.yaw || 0,
+        speed: mech.state.speed || 0,
+        crouching: !!(mech.isCrouching && mech.isCrouching()),
+        airborne: !!mech.state.airborne,
+        weapon: weapons.equipped || null,
+        dead: !!playerDead,
+        driving: !!driving,
+        vehicleKind: driving ? (activeKind === "uno" ? "car" : (hijacked ? hijacked.kind : "car")) : null,
+        vehicleModel: driving ? (activeKind === "uno" ? "uno" : (hijacked ? hijacked.model : "car")) : null,
+        vehicleColor: (driving && activeKind === "uno") ? 0x5E1418 : 0x334155,
+        vehX: driving ? (activeKind === "uno" ? uno.state.x : (hijacked ? hijacked.x : mech.state.x)) : mech.state.x,
+        vehY: driving ? (activeKind === "uno" ? uno.state.y : (hijackedState.y || 0)) : (mech.state.y || 0),
+        vehZ: driving ? (activeKind === "uno" ? uno.state.z : (hijacked ? hijacked.z : mech.state.z)) : mech.state.z,
+        vehYaw: driving ? (activeKind === "uno" ? uno.state.yaw : (hijacked ? hijacked.yaw : mech.state.yaw)) : (mech.state.yaw || 0),
+        vehSpeed: driving ? focusSpeed : 0,
+        outfit: { overall: curO.overall, shirt: curO.shirt, cap: curO.cap },
+      }, false);
+    }
+        fx.update(dt);
     world.updateShadowTarget(focus.x, focus.z);
 
     // Camera Rig — ALWAYS stays smoothly behind vehicle tail (NEVER flips 180° in reverse!)
+    var useFpCockpit = started && isFirstPersonActive();
+    var targetFov = useFpCockpit ? (68 + Math.min(6, Math.abs(focusSpeed) * 0.16)) : 60;
+    var targetNear = useFpCockpit ? 0.08 : 0.2;
+    if (Math.abs(activeFov - targetFov) > 0.05 || camera.near !== targetNear) {
+      activeFov += (targetFov - activeFov) * Math.min(1, dt * 9);
+      camera.fov = activeFov;
+      camera.near = targetNear;
+      camera.updateProjectionMatrix();
+    }
+
     if (!started) {
+      restoreExteriorVisibility();
       var ang = Math.sin(elapsed * 0.16) * 0.35 + 0.55;
       camera.position.set(uno.state.x + Math.sin(ang) * 7.8, 2.35, uno.state.z + Math.cos(ang) * 7.8);
       camera.lookAt(uno.state.x + 1.2, 0.9, uno.state.z - 2.2);
+    } else if (useFpCockpit) {
+      // First-person cockpit: clear unobstructed windshield, live steering wheel, hands & gauges!
+      if (activeKind === 'uno') {
+        if (uno.setExteriorVisible) uno.setExteriorVisible(false);
+        if (hijacked && hijacked.g) hijacked.g.visible = true;
+      } else if (hijacked) {
+        if (uno.setExteriorVisible) uno.setExteriorVisible(true);
+        if (hijacked.g) hijacked.g.visible = false;
+      }
+      if (elapsed - lastMouseLook > 0.85) {
+        fpLookYaw *= Math.exp(-5.0 * dt);
+        fpLookPitch *= Math.exp(-5.0 * dt);
+      }
+      var cYaw = activeKind === 'uno' ? uno.state.yaw : hijacked.yaw;
+      var cX = activeKind === 'uno' ? uno.state.x : hijacked.x;
+      var cZ = activeKind === 'uno' ? uno.state.z : hijacked.z;
+      var cRawY = activeKind === 'uno' ? (uno.state.y || 0) : (typeof hijackedState.y === 'number' ? hijackedState.y : world.groundY(cX, cZ));
+      var cY = Math.max(cRawY, world.groundY(cX, cZ));
+      var cSteer = activeKind === 'uno' ? uno.state.steer : hijackedState.steer;
+      var cSpeed = activeKind === 'uno' ? uno.state.speed : hijackedState.speed;
+      var cPitch = activeKind === 'uno' ? (uno.state.pitch || 0) : (hijackedState.pitch || 0);
+      var cRoll = activeKind === 'uno' ? (uno.state.roll || 0) : (hijackedState.roll || 0);
+      var cGear = activeKind === 'uno' ? uno.state.gear : (cSpeed < -0.5 ? 'R' : (Math.abs(cSpeed) < 0.5 ? 'N' : String(Math.min(5, Math.max(1, Math.ceil(Math.abs(cSpeed) * 3.6 / 26))))));
+      var cFuel = activeKind === 'uno' ? ((uno.state.fuel || 0) / 45) : (hijacked ? Math.min(1, (hijacked.fuel || 0) / 45) : 0.7);
+      var cWarn = activeKind === 'uno' ? (uno.state.oil < 20 || uno.state.water < 20 || uno.state.engineBroken) : (hijacked ? (hijacked.oil < 20 || hijacked.engineBroken) : false);
+      var curOutfitFp = outfits[outfitIdx] || outfits[0];
+
+      cockpit.setColors(getActiveCarHoodColor(), curOutfitFp.shirt, activeKind === 'uno');
+      cockpit.setVisible(true);
+      cockpit.update(dt, {
+        x: cX, y: cY, z: cZ, yaw: cYaw,
+        pitch: cPitch, roll: cRoll,
+        steer: cSteer, speed: cSpeed, gear: cGear,
+        throttle: drvInput.fwd, braking: drvInput.back, handbrake: drvInput.brake,
+        lightsOn: activeKind === 'uno' ? !!uno.state.lightsOn : true,
+        fuelFrac: cFuel, warnOil: cWarn,
+        wetness: world.getWetness ? world.getWetness() : 0,
+        nightFactor: world.getNightFactor ? world.getNightFactor() : 0,
+        musicPlaying: musicTracks.length > 0 && musicEnabled,
+        lookYaw: fpLookYaw, lookPitch: fpLookPitch,
+        isCar: true,
+      }, camera);
+
+      var shFp = fx.getShake();
+      if (shFp > 0) {
+        camera.position.x += (Math.random() - 0.5) * shFp * 0.65;
+        camera.position.y += (Math.random() - 0.5) * shFp * 0.45;
+      }
     } else {
+      restoreExteriorVisibility();
       var vehSpeed = activeKind === 'uno' ? uno.state.speed : (hijacked ? hijackedState.speed : 0);
       if (driving && elapsed - lastMouseLook > 0.95) {
         var ty = activeKind === 'uno' ? uno.state.yaw : hijacked.yaw;
         var diff = ((ty - camYaw + Math.PI) % (Math.PI * 2)) - Math.PI;
         if (diff < -Math.PI) diff += Math.PI * 2;
         camYaw += diff * Math.min(1, dt * (Math.abs(vehSpeed) > 1.0 ? 5.2 : 1.6));
+      } else if (!driving && !playerDead && elapsed - lastMouseLook > 0.65) {
+        // Follow player cleanly when turning left/right or running forward/diagonally!
+        var sideIn = ((keys.KeyD || keys.ArrowRight) ? 1 : 0) - ((keys.KeyA || keys.ArrowLeft) ? 1 : 0);
+        if (Math.abs(joyVec.x) > 0.14) sideIn = joyVec.x;
+        var fwdIn = ((keys.KeyW || keys.ArrowUp) ? 1 : 0) - ((keys.KeyS || keys.ArrowDown) ? 1 : 0);
+        if (Math.abs(joyVec.y) > 0.14) fwdIn = -joyVec.y;
+
+        if (Math.abs(sideIn) > 0.18 && fwdIn >= -0.25) {
+          camYaw -= sideIn * dt * 1.95;
+        }
+        if (mech.state.speed > 0.35 && fwdIn >= -0.35) {
+          var mDiff = ((mech.state.yaw - camYaw + Math.PI) % (Math.PI * 2)) - Math.PI;
+          if (mDiff < -Math.PI) mDiff += Math.PI * 2;
+          if (Math.abs(mDiff) < 2.2) {
+            camYaw += mDiff * Math.min(1, dt * (Math.abs(sideIn) > 0.18 ? 2.2 : 3.2));
+          }
+        }
       }
-      var targetDist = driving ? camDist + Math.min(1.8, Math.abs(vehSpeed) * 0.06) : camDist;
-      camTgt.set(focus.x, (focus.y || 0) + 1.35, focus.z);
-      camWant.set(
-        camTgt.x + Math.sin(camYaw) * Math.cos(camPitch) * targetDist,
-        Math.max(0.95, camTgt.y + Math.sin(camPitch) * targetDist),
-        camTgt.z + Math.cos(camYaw) * Math.cos(camPitch) * targetDist
-      );
-      camera.position.lerp(camWant, Math.min(1, dt * 10));
+      var interior = (!driving && !busPassenger && world.findInteriorAt) ? world.findInteriorAt(focus.x, focus.z) : null;
+      var targetDist = driving ? camDist + Math.min(2.2, Math.abs(vehSpeed) * 0.05) : (busPassenger ? 9.8 : (interior ? Math.min(camDist, 1.95) : camDist));
+      var rawFocusY = driving
+        ? (activeKind === 'uno' ? (uno.state.y || 0) : (hijacked && typeof hijackedState.y === 'number' ? hijackedState.y : world.groundY(focus.x, focus.z)))
+        : (busPassenger ? world.groundY(busPassenger.x, busPassenger.z) + 0.65 : (typeof focus.y === 'number' ? focus.y : (mech.state.y || 0)));
+      var focusY = Math.max(rawFocusY, world.groundY(focus.x, focus.z));
+      camTgt.set(focus.x, focusY + (driving ? 1.35 : (busPassenger ? 1.65 : 1.48)), focus.z);
+      var wantX = camTgt.x + Math.sin(camYaw) * Math.cos(camPitch) * targetDist;
+      var wantZ = camTgt.z + Math.cos(camYaw) * Math.cos(camPitch) * targetDist;
+      var wantY = camTgt.y + Math.sin(camPitch) * targetDist;
+      // Keep camera strictly inside house/store walls & below ceiling when indoors!
+      function clampToInterior(px, py, pz, rm) {
+        var dx = px - rm.cx, dz = pz - rm.cz;
+        var lx = dx * rm.cosR - dz * rm.sinR;
+        var lz = dx * rm.sinR + dz * rm.cosR;
+        var m = 0.42;
+        lx = Math.max(-rm.hw + m, Math.min(rm.hw - m, lx));
+        lz = Math.max(-rm.hd + m, Math.min(rm.hd - m, lz));
+        var wx = rm.cx + lx * rm.cosR + lz * rm.sinR;
+        var wz = rm.cz - lx * rm.sinR + lz * rm.cosR;
+        var wy = Math.min(rm.ceilY - 0.35, Math.max(rm.floorY + 0.95, py));
+        return { x: wx, y: wy, z: wz };
+      }
+      if (interior) {
+        var clW = clampToInterior(wantX, wantY, wantZ, interior);
+        wantX = clW.x; wantY = clW.y; wantZ = clW.z;
+      }
+      var camGroundY = world.groundY(wantX, wantZ);
+      var minWantY = Math.max(interior ? 0.95 : -0.05, camGroundY + 1.05, focusY + 1.05);
+      camWant.set(wantX, interior ? Math.min(interior.ceilY - 0.35, Math.max(minWantY, wantY)) : Math.max(minWantY, wantY), wantZ);
+      camera.position.lerp(camWant, Math.min(1, dt * (interior ? 18 : 11)));
+      if (interior) {
+        var clC = clampToInterior(camera.position.x, camera.position.y, camera.position.z, interior);
+        camera.position.set(clC.x, clC.y, clC.z);
+      } else {
+        var minCamY = Math.max(0.25, world.groundY(camera.position.x, camera.position.z) + 0.95);
+        if (camera.position.y < minCamY) camera.position.y = minCamY;
+      }
       var sh = fx.getShake();
       if (sh > 0) {
         camera.position.x += (Math.random() - 0.5) * sh;
@@ -1813,6 +3288,7 @@
       if (started) {
         syncUI();
         drawMinimap(focus);
+        if (mp && mpModal && mpModal.style.display === "flex") renderMpPlayers();
       }
       if (driving) {
         var curSp = activeKind === 'uno' ? uno.state.speed : hijackedState.speed;
@@ -1827,6 +3303,10 @@
           : hijacked && hijacked.model === 'bus' ? 'km/h · ÔNIBUS'
           : hijacked && hijacked.model === 'tractor' ? 'km/h · TRATOR'
           : hijacked && hijacked.model === 'trike' ? 'km/h · TRICICLO'
+          : hijacked && hijacked.model === "gol_gti" ? "km/h · GOL GTI ♪"
+          : hijacked && hijacked.model === "uno_1994" ? "km/h · UNO 1994 ♪"
+          : hijacked && hijacked.model === "carro_de_som" ? "km/h · CARRO DE SOM ♪"
+          : hijacked && hijacked.model === "saveiro" ? "km/h · SAVEIRO ♪"
           : hijacked && hijacked.model === 'police' ? 'km/h · VIATURA'
           : hijacked && hijacked.model === 'uno' ? 'km/h · UNO'
           : 'km/h · CARRO';

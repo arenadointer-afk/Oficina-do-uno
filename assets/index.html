@@ -91,6 +91,195 @@
     #bar-hunger { background: #f59e0b; }
     #bar-thirst { background: #38bdf8; }
     #bar-sleep { background: #a78bfa; }
+    #bar-health { background: #ef4444; }
+    .need-row.health-row .need-bar { height: 6px; }
+    #hud-weapon {
+      display: none; pointer-events: auto; cursor: pointer;
+      background: rgba(18, 13, 11, 0.90);
+      border: 1px solid rgba(242, 183, 5, 0.55);
+      border-radius: 8px; padding: 3px 8px;
+      font-size: 9px; font-weight: 800; color: #fde68a;
+      letter-spacing: 0.04em;
+      box-shadow: 0 4px 12px rgba(0, 0, 0, 0.42);
+    }
+    .ap-btn.shoot {
+      background: #dc2626; color: #fff; border-color: rgba(254, 202, 202, 0.65);
+      min-width: 68px; font-weight: 900;
+    }
+    .ap-btn.shoot:active { background: #ef4444; transform: scale(0.94); }
+    .ap-btn.weapon {
+      background: rgba(30, 41, 59, 0.92); color: #fde68a; border-color: rgba(242, 183, 5, 0.5);
+    }
+    #dmg-flash {
+      position: fixed; inset: 0; z-index: 38; pointer-events: none;
+      opacity: 0;
+      box-shadow: inset 0 0 95px rgba(220, 38, 38, 0.95);
+      background: rgba(185, 28, 28, 0.22);
+      transition: opacity 0.14s ease-out;
+    }
+    #wasted-overlay {
+      position: fixed; inset: 0; z-index: 48;
+      display: none; align-items: center; justify-content: center;
+      background: rgba(24, 6, 6, 0.78);
+    }
+    #wasted-card {
+      text-align: center; padding: 22px 26px; border-radius: 14px;
+      background: rgba(20, 12, 12, 0.96);
+      border: 2px solid rgba(239, 68, 68, 0.78);
+      max-width: 310px; width: 88vw;
+      box-shadow: 0 18px 44px rgba(0, 0, 0, 0.72);
+    }
+    #wasted-card h2 {
+      margin: 0 0 6px; font-size: 24px; color: #ef4444; letter-spacing: 0.08em;
+    }
+    #wasted-card p {
+      margin: 0 0 14px; font-size: 12px; color: #e5d8d0; line-height: 1.4;
+    }
+    #btn-respawn {
+      background: #ef4444; color: #fff; border: 0; border-radius: 9px;
+      padding: 12px 24px; font-size: 13px; font-weight: 900; cursor: pointer;
+    }
+    #gunshop-panel { gap: 5px; }
+    #gunshop-panel .ctx-btn { padding: 8px 10px; font-size: 11px; }
+    #gunshop-panel .ctx-btn.heal { background: #16a34a; color: #fff; }
+    #conveniencia-panel, #mercado-panel, #roupas-panel {
+      gap: 5px; flex-wrap: wrap; max-width: 356px; justify-content: center;
+      max-height: 36vh; overflow-y: auto;
+    }
+    #conveniencia-panel .ctx-btn, #mercado-panel .ctx-btn, #roupas-panel .ctx-btn {
+      padding: 7px 9px; font-size: 10.5px;
+    }
+    #conveniencia-panel .ctx-btn.monster {
+      background: linear-gradient(135deg, #4d7c0f, #84cc16);
+      color: #0b1404; font-weight: 900;
+      border: 1px solid #bef264;
+      box-shadow: 0 0 10px rgba(132, 204, 22, 0.45);
+    }
+    #conveniencia-panel .ctx-btn.redbull, #mercado-panel .ctx-btn.redbull {
+      background: linear-gradient(135deg, #1d4ed8, #dc2626);
+      color: #fff; font-weight: 800; border: 1px solid #93c5fd;
+    }
+    #roupas-panel .ctx-btn.brand {
+      background: rgba(24, 24, 27, 0.94); border: 1px solid rgba(242, 183, 5, 0.55); color: #fef3c7;
+    }
+    #music-modal {
+      position: fixed; inset: 0; z-index: 52;
+      display: none; align-items: center; justify-content: center;
+      background: rgba(10, 7, 6, 0.78);
+    }
+    #music-card {
+      width: 90vw; max-width: 340px; max-height: 84vh;
+      background: rgba(22, 15, 12, 0.97);
+      border: 1px solid rgba(242, 183, 5, 0.58);
+      border-radius: 14px; padding: 16px 18px;
+      display: flex; flex-direction: column; gap: 8px;
+      box-shadow: 0 18px 44px rgba(0, 0, 0, 0.70);
+    }
+    #music-card h2 {
+      margin: 0; font-size: 15px; color: #f5b922; text-align: center; letter-spacing: 0.04em;
+    }
+    #music-list {
+      max-height: 150px; overflow-y: auto;
+      display: flex; flex-direction: column; gap: 5px;
+      padding: 4px; border-radius: 8px;
+      background: rgba(0, 0, 0, 0.30);
+      border: 1px solid rgba(255, 255, 255, 0.10);
+    }
+    .music-item {
+      display: flex; justify-content: space-between; align-items: center; gap: 6px;
+      background: rgba(255, 255, 255, 0.07);
+      border-radius: 7px; padding: 6px 8px; font-size: 11px; color: #f6efe6;
+    }
+    .music-item-name {
+      flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+    }
+    .music-del {
+      background: rgba(185, 28, 28, 0.85); color: #fff; border: 0; border-radius: 5px;
+      padding: 2px 7px; font-size: 11px; font-weight: 800; cursor: pointer;
+    }
+    .music-vol-row {
+      display: flex; align-items: center; gap: 8px; font-size: 11px; font-weight: 700; color: #fde68a;
+    }
+    .music-vol-row input[type=range] { flex: 1; accent-color: #f2b705; }
+    #music-now {
+      display: none; pointer-events: none;
+      background: rgba(18, 13, 11, 0.88);
+      border: 1px solid rgba(236, 72, 153, 0.65);
+      border-radius: 8px; padding: 3px 8px;
+      font-size: 8.5px; font-weight: 800; color: #fbcfe8;
+      max-width: 145px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+      box-shadow: 0 4px 12px rgba(0, 0, 0, 0.42);
+    }
+    #btn-mp.online { border-color: rgba(74, 222, 128, 0.72); color: #bbf7d0; }
+    #mp-modal {
+      position: fixed; inset: 0; z-index: 53;
+      display: none; align-items: center; justify-content: center;
+      background: rgba(10, 7, 6, 0.78);
+    }
+    #mp-card {
+      width: 92vw; max-width: 350px; max-height: 86vh;
+      background: rgba(22, 15, 12, 0.97);
+      border: 1px solid rgba(74, 222, 128, 0.55);
+      border-radius: 14px; padding: 15px 16px;
+      display: flex; flex-direction: column; gap: 8px;
+      box-shadow: 0 18px 44px rgba(0, 0, 0, 0.72);
+    }
+    #mp-card h2 { margin: 0; font-size: 15px; color: #4ade80; text-align: center; }
+    .mp-row { display: flex; gap: 6px; align-items: center; }
+    .mp-input {
+      flex: 1; background: rgba(0, 0, 0, 0.35); color: #fff;
+      border: 1px solid rgba(255, 255, 255, 0.22); border-radius: 7px;
+      padding: 8px 9px; font-size: 12px; outline: none;
+    }
+    #mp-players-list {
+      max-height: 150px; overflow-y: auto;
+      display: flex; flex-direction: column; gap: 5px;
+      padding: 4px; border-radius: 8px;
+      background: rgba(0, 0, 0, 0.30);
+      border: 1px solid rgba(255, 255, 255, 0.10);
+    }
+    .mp-player-item {
+      display: flex; justify-content: space-between; align-items: center; gap: 5px;
+      background: rgba(255, 255, 255, 0.07); border-radius: 7px; padding: 6px 8px;
+      font-size: 11px; color: #f6efe6;
+    }
+    .mp-player-info { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .mp-mini-btn {
+      background: #f2b705; color: #191410; border: 0; border-radius: 5px;
+      padding: 4px 7px; font-size: 9.5px; font-weight: 800; cursor: pointer;
+    }
+    .mp-mini-btn.grp { background: #16a34a; color: #fff; }
+    .mp-emotes { display: flex; flex-wrap: wrap; gap: 4px; justify-content: center; }
+    .mp-emote-btn {
+      background: rgba(255, 255, 255, 0.11); color: #fde68a;
+      border: 1px solid rgba(255, 255, 255, 0.18); border-radius: 6px;
+      padding: 5px 8px; font-size: 10px; font-weight: 700; cursor: pointer;
+    }
+    #mp-chat-feed {
+      position: fixed; left: 10px; bottom: 162px; z-index: 20;
+      display: flex; flex-direction: column; gap: 3px;
+      max-width: 210px; pointer-events: none;
+    }
+    .mp-chat-msg {
+      background: rgba(18, 13, 11, 0.84);
+      border-left: 3px solid #4ade80;
+      color: #f8fafc; padding: 4px 7px; border-radius: 5px;
+      font-size: 10px; font-weight: 600;
+      box-shadow: 0 2px 8px rgba(0, 0, 0, 0.4);
+    }
+    .mp-chat-msg.sys { border-left-color: #f2b705; color: #fde68a; }
+    #btn-leave-ride {
+      position: fixed; right: 14px; bottom: 26px; z-index: 22;
+      display: none; background: #dc2626; color: #fff;
+      border: 2px solid rgba(254, 202, 202, 0.55); border-radius: 10px;
+      padding: 12px 18px; font-size: 12px; font-weight: 900; cursor: pointer;
+      box-shadow: 0 6px 18px rgba(0, 0, 0, 0.45);
+    }
+        #music-live-status {
+      font-size: 10px; color: #fde68a; text-align: center; min-height: 14px;
+    }
+
+
 
     /* Police Wanted Stars Badge (under needs when active) */
     #hud-wanted {
@@ -110,7 +299,7 @@
       background: rgba(10, 7, 6, 0.72);
     }
     #settings-card {
-      width: 88vw; max-width: 300px;
+      width: 88vw; max-width: 300px; max-height: 92vh; overflow-y: auto;
       background: rgba(22, 15, 12, 0.96);
       border: 1px solid rgba(242, 183, 5, 0.55);
       border-radius: 14px; padding: 16px 18px;
@@ -344,11 +533,47 @@
       text-align: center; padding: 20px 28px; border-radius: 14px;
       background: rgba(22, 14, 11, 0.84);
       border: 1px solid rgba(242, 183, 5, 0.45);
-      max-width: 390px; width: 90%;
+      max-width: 390px; width: 90%; max-height: 92vh; overflow-y: auto;
       box-shadow: 0 18px 44px rgba(0, 0, 0, 0.5);
     }
     #start-card h1 { margin: 0 0 4px; font-size: 26px; letter-spacing: 0.04em; color: #f5b922; }
-    #start-card p { margin: 0 0 16px; font-size: 12px; color: #e2d6c6; line-height: 1.4; }
+    #start-card p { margin: 0 0 12px; font-size: 12px; color: #e2d6c6; line-height: 1.4; }
+    .profile-box {
+      display: flex; flex-direction: column; gap: 6px;
+      margin: 0 0 12px; padding: 9px 10px;
+      background: rgba(12, 8, 6, 0.52);
+      border: 1px solid rgba(242, 183, 5, 0.28);
+      border-radius: 10px; text-align: left;
+    }
+    .profile-lbl {
+      font-size: 9.5px; font-weight: 800; letter-spacing: 0.04em;
+      color: #fde68a; text-transform: uppercase;
+    }
+    .profile-row { display: flex; gap: 6px; align-items: center; }
+    .profile-input {
+      flex: 1; min-width: 0;
+      background: rgba(255, 255, 255, 0.09);
+      border: 1px solid rgba(255, 255, 255, 0.24);
+      border-radius: 7px; padding: 7px 9px;
+      font-size: 12px; font-weight: 700; color: #fff8ee;
+      outline: none; user-select: text; -webkit-user-select: text;
+    }
+    .profile-input:focus { border-color: #f2b705; }
+    .outfit-swatches {
+      display: grid; grid-template-columns: repeat(6, 1fr); gap: 6px;
+    }
+    .outfit-swatch {
+      position: relative; height: 28px; border-radius: 7px;
+      border: 2px solid rgba(255, 255, 255, 0.22);
+      cursor: pointer; padding: 0; overflow: hidden;
+      display: flex; flex-direction: column;
+    }
+    .outfit-swatch span { flex: 1; width: 100%; display: block; }
+    .outfit-swatch.active {
+      border-color: #f2b705;
+      box-shadow: 0 0 0 2px rgba(242, 183, 5, 0.42);
+      transform: scale(1.06);
+    }
     #btn-play {
       background: #f2b705; color: #191410; border: 0; border-radius: 9px;
       padding: 13px 40px; font-size: 15px; font-weight: 900; letter-spacing: 0.05em;
@@ -363,7 +588,7 @@
   <div id="top-left-stack">
     <div id="minimap-wrap">
       <canvas id="minimap" width="100" height="126"></canvas>
-      <div id="minimap-legend">O:Ofi P:Pos M:Mer<br>B:Ban R:Rou G:Gar</div>
+      <div id="minimap-legend">O:Ofi P:Pos M:Mer<br>B:Ban R:Rou G:Gar A:Arm</div>
     </div>
     <div id="hud-vitals">
       <div class="vitals-top">
@@ -383,9 +608,15 @@
   <!-- Top-right Stack: Config Button + Character Needs -->
   <div id="top-right-stack">
     <div id="top-right-btns">
+      <button id="btn-mp" class="util-btn" type="button">Online: 1</button>
+      <button id="btn-music" class="util-btn" type="button">♪ Música</button>
       <button id="btn-settings" class="util-btn" type="button">Config.</button>
     </div>
     <div id="hud-needs">
+      <div class="need-row health-row">
+        <div class="need-lbl"><span>SAÚDE</span><span id="v-health">100%</span></div>
+        <div class="need-bar"><div id="bar-health" class="need-fill" style="width:100%;"></div></div>
+      </div>
       <div class="need-row">
         <div class="need-lbl"><span>FOME</span><span id="v-hunger">92%</span></div>
         <div class="need-bar"><div id="bar-hunger" class="need-fill"></div></div>
@@ -400,16 +631,28 @@
       </div>
     </div>
     <div id="hud-wanted" aria-label="Nível de procurado">★</div>
+    <div id="hud-weapon" title="Trocar arma">MÃO</div>
+    <div id="music-now">♪</div>
   </div>
 
   <!-- Settings Modal -->
   <div id="settings-modal">
     <div id="settings-card">
       <h2>Configurações</h2>
+      <div class="profile-box" style="margin-bottom:4px;">
+        <div class="profile-lbl">Seu Nome Online</div>
+        <div class="profile-row">
+          <input id="cfg-name-input" class="profile-input" type="text" maxlength="16" placeholder="Seu nome..." />
+          <button id="btn-cfg-save-name" class="set-btn primary" type="button" style="padding:7px 10px;">OK</button>
+        </div>
+        <div class="profile-lbl" style="margin-top:3px;">Cor da Roupa</div>
+        <div id="cfg-outfit-swatches" class="outfit-swatches"></div>
+      </div>
       <div class="set-grid">
         <button id="btn-mute" class="set-btn" type="button">Som: ON</button>
         <button id="btn-quality" class="set-btn" type="button">Gráf: Alto</button>
       </div>
+      <button id="btn-open-music" class="set-btn" type="button">♪ Músicas dos Carros</button>
       <button id="btn-save-now" class="set-btn" type="button">Salvar Agora</button>
       <button id="btn-restart" class="set-btn danger" type="button">Reiniciar Partida</button>
       <button id="btn-close-settings" class="set-btn primary" type="button">Fechar</button>
@@ -417,7 +660,58 @@
     </div>
   </div>
 
-  <div id="glb-status" title="Toque para fechar"></div>
+  <!-- Multiplayer Modal (Shared Online World, Carona, Groups & Chat) -->
+  <div id="mp-modal">
+    <div id="mp-card">
+      <h2>Mundo Online (Multiplayer)</h2>
+      <div id="mp-conn-status" class="set-note">Conectando ao servidor...</div>
+      <div class="mp-row">
+        <input id="mp-name-input" class="mp-input" type="text" maxlength="16" placeholder="Seu apelido..." />
+        <button id="btn-mp-save-name" class="mp-mini-btn" type="button">Salvar</button>
+      </div>
+      <div id="mp-players-list"></div>
+      <div class="mp-emotes">
+        <button class="mp-emote-btn" type="button" data-msg="E aí!">E aí!</button>
+        <button class="mp-emote-btn" type="button" data-msg="Entra na carona!">Carona!</button>
+        <button class="mp-emote-btn" type="button" data-msg="Bora de rolê!">Bora!</button>
+        <button class="mp-emote-btn" type="button" data-msg="Vem na oficina!">Oficina!</button>
+        <button class="mp-emote-btn" type="button" data-msg="Valeu!">Valeu!</button>
+      </div>
+      <div class="mp-row">
+        <input id="mp-chat-input" class="mp-input" type="text" maxlength="60" placeholder="Mensagem rápida..." />
+        <button id="btn-mp-send-chat" class="mp-mini-btn grp" type="button">Enviar</button>
+      </div>
+      <div class="set-grid">
+        <button id="btn-mp-leave-grp" class="set-btn" type="button">Sair do Grupo</button>
+        <button id="btn-close-mp" class="set-btn primary" type="button">Fechar</button>
+      </div>
+    </div>
+  </div>
+  <div id="mp-chat-feed"></div>
+  <button id="btn-leave-ride" type="button">SAIR DA CARONA (E)</button>
+
+    <!-- Music Upload Modal (Sound-System Cars) -->
+  <div id="music-modal">
+    <div id="music-card">
+      <h2>♪ Músicas dos Carros de Som</h2>
+      <div class="set-note">Carregue músicas do celular. Elas tocam com som espacial 3D nos carros: <b>Gol GTI</b>, <b>Uno 1994</b>, <b>Carro de Som</b> e <b>Saveiro</b>.</div>
+      <input id="music-file-input" type="file" accept="audio/*" multiple style="display:none;" />
+      <button id="btn-music-upload" class="set-btn primary" type="button">+ Adicionar Músicas do Celular</button>
+      <div class="music-vol-row">
+        <span>VOL</span>
+        <input id="music-volume" type="range" min="0" max="100" value="90" />
+        <span id="music-vol-lbl">90%</span>
+      </div>
+      <div id="music-live-status"></div>
+      <div id="music-list"></div>
+      <div class="set-grid">
+        <button id="btn-music-clear" class="set-btn danger" type="button">Limpar Lista</button>
+        <button id="btn-close-music" class="set-btn primary" type="button">Fechar</button>
+      </div>
+    </div>
+  </div>
+
+    <div id="glb-status" title="Toque para fechar"></div>
   <div id="msg"></div>
 
   <!-- Contextual Mechanic Maintenance Panel -->
@@ -435,7 +729,53 @@
     <button id="btn-poi-b" class="ctx-btn alt" type="button">Ação 2</button>
   </div>
 
-  <!-- Contextual Gas Station Fuel Panel -->
+  <!-- Contextual Gun Shop Panel (Loja de Armas) -->
+  <div id="gunshop-panel" class="ctx-panel">
+    <button id="btn-buy-pistol" class="ctx-btn" type="button">Pistola R$80</button>
+    <button id="btn-buy-shotgun" class="ctx-btn" type="button">Doze R$160</button>
+    <button id="btn-buy-smg" class="ctx-btn" type="button">SMG R$260</button>
+    <button id="btn-buy-heal" class="ctx-btn heal" type="button">Curativo R$30</button>
+  </div>
+
+  <!-- Contextual Gas Station Convenience Store Panel (Posto Sol) -->
+  <div id="conveniencia-panel" class="ctx-panel">
+    <button id="btn-cv-monster" class="ctx-btn monster" type="button">Monster Original R$14</button>
+    <button id="btn-cv-mango" class="ctx-btn monster" type="button">Monster Mango R$15</button>
+    <button id="btn-cv-redbull" class="ctx-btn redbull" type="button">Red Bull 250ml R$16</button>
+    <button id="btn-cv-coca" class="ctx-btn" type="button">Coca-Cola Lata R$7</button>
+    <button id="btn-cv-doritos" class="ctx-btn" type="button">Doritos Nacho R$13</button>
+    <button id="btn-cv-snickers" class="ctx-btn" type="button">Snickers R$6</button>
+    <button id="btn-cv-coffee" class="ctx-btn" type="button">Café Pilão R$8</button>
+    <button id="btn-cv-water" class="ctx-btn" type="button">Água Crystal R$5</button>
+    <button id="btn-cv-oil" class="ctx-btn alt" type="button">Óleo Lubrax 1L R$34</button>
+  </div>
+
+  <!-- Contextual Supermarket Panel (Real Brands) -->
+  <div id="mercado-panel" class="ctx-panel">
+    <button id="btn-mk-coca" class="ctx-btn" type="button">Coca-Cola 2L R$11</button>
+    <button id="btn-mk-guarana" class="ctx-btn" type="button">Guaraná Antarctica R$9</button>
+    <button id="btn-mk-arroz" class="ctx-btn" type="button">Arroz Tio João R$29</button>
+    <button id="btn-mk-feijao" class="ctx-btn" type="button">Feijão Camil R$9</button>
+    <button id="btn-mk-doritos" class="ctx-btn" type="button">Doritos 140g R$13</button>
+    <button id="btn-mk-lacta" class="ctx-btn" type="button">Chocolate Lacta R$8</button>
+    <button id="btn-mk-oreo" class="ctx-btn" type="button">Biscoito Oreo R$7</button>
+    <button id="btn-mk-leite" class="ctx-btn" type="button">Leite Piracanjuba R$6</button>
+    <button id="btn-mk-crystal" class="ctx-btn" type="button">Água Crystal R$5</button>
+    <button id="btn-mk-redbull" class="ctx-btn redbull" type="button">Red Bull R$16</button>
+    <button id="btn-mk-bosch" class="ctx-btn alt" type="button">Kit Reparo Bosch R$42</button>
+  </div>
+
+  <!-- Contextual Clothing Store Panel (Real Brands) -->
+  <div id="roupas-panel" class="ctx-panel">
+    <button id="btn-rp-nike" class="ctx-btn brand" type="button">Nike Tech R$180</button>
+    <button id="btn-rp-adidas" class="ctx-btn brand" type="button">Adidas Classic R$150</button>
+    <button id="btn-rp-puma" class="ctx-btn brand" type="button">Puma Street R$140</button>
+    <button id="btn-rp-lacoste" class="ctx-btn brand" type="button">Lacoste Polo R$210</button>
+    <button id="btn-rp-tommy" class="ctx-btn brand" type="button">Tommy Hilfiger R$195</button>
+    <button id="btn-rp-reserva" class="ctx-btn brand" type="button">Reserva Casual R$165</button>
+  </div>
+
+    <!-- Contextual Gas Station Fuel Panel -->
   <div id="fuel-panel" class="ctx-panel">
     <button id="btn-fuel-10" class="ctx-btn" type="button">+10 L</button>
     <button id="btn-fuel-20" class="ctx-btn" type="button">+20 L</button>
@@ -454,10 +794,12 @@
   <!-- On-Foot Action Pad -->
   <div id="action-pad">
     <div class="ap-row">
+      <button id="btn-weapon" class="ap-btn weapon" type="button">ARMA</button>
       <button id="btn-jump" class="ap-btn" type="button">PULAR</button>
       <button id="btn-crouch" class="ap-btn" type="button">ABAIX.</button>
     </div>
     <div class="ap-row">
+      <button id="btn-shoot" class="ap-btn shoot" type="button" style="display:none;">ATIRAR</button>
       <button id="btn-punch" class="ap-btn fight" type="button">SOCO</button>
       <button id="btn-push" class="ap-btn fight" type="button">EMPURR.</button>
       <button id="btn-carry" class="ap-btn carry" type="button">PEGAR</button>
@@ -490,6 +832,7 @@
     <div class="right-cluster">
       <div class="aux-row">
         <button id="btn-hb" class="aux-btn hb" type="button">MÃO</button>
+        <button id="btn-cam-mode" class="aux-btn active" type="button">1ªP</button>
         <button id="btn-lights" class="aux-btn active" type="button">FAROL</button>
         <button id="btn-horn" class="aux-btn" type="button">BUZ.</button>
         <button id="btn-exit-car" class="aux-btn" type="button">SAIR</button>
@@ -501,11 +844,27 @@
     </div>
   </div>
 
-  <!-- Start Screen -->
+  <!-- Damage Vignette & Respawn Overlay -->
+  <div id="dmg-flash"></div>
+  <div id="wasted-overlay">
+    <div id="wasted-card">
+      <h2>DERROTADO</h2>
+      <p id="wasted-msg">A polícia acertou você. Volte para a oficina para continuar.</p>
+      <button id="btn-respawn" type="button">Voltar à Oficina</button>
+    </div>
+  </div>
+
+    <!-- Start Screen -->
   <div id="start-overlay">
     <div id="start-card">
       <h1>OFICINA DO UNO</h1>
       <p>Cuide do seu Fiat Uno-S vinho metálico (ICZ-7607) na oficina, abasteça no Posto Sol e dê um rolê ao pôr do sol.</p>
+      <div class="profile-box">
+        <div class="profile-lbl">Seu Nome (visível online)</div>
+        <input id="start-name-input" class="profile-input" type="text" maxlength="16" placeholder="Digite seu nome..." />
+        <div class="profile-lbl" style="margin-top:4px;">Cor da Roupa</div>
+        <div id="start-outfit-swatches" class="outfit-swatches"></div>
+      </div>
       <button id="btn-play" type="button">Jogar</button>
       <div style="margin-top:10px;">
         <button id="btn-install" class="util-btn" type="button" style="display:none;background:rgba(242,183,5,0.16);border-color:rgba(242,183,5,0.55);color:#ffe8a3;">Instalar App no Celular</button>
@@ -528,15 +887,17 @@
     window.THREE = THREE;
     window.GLTFLoader = GLTFLoader;
 
-    const BUILD_TAG = 'v=12';
+    const BUILD_TAG = 'v=22';
     const scripts = [
       'textures.js',
       'audio.js',
       'effects.js',
       'mechanic.js',
       'uno.js',
+      'cockpit.js',
       'world.js',
       'traffic.js',
+      'multiplayer.js',
       'game.js',
     ];
 
@@ -569,7 +930,7 @@
 
     // Register Service Worker + in-app Android/iOS install prompt
     if ('serviceWorker' in navigator) {
-      navigator.serviceWorker.register('/sw.js?v=12').then((reg) => {
+      navigator.serviceWorker.register('/sw.js?v=22').then((reg) => {
         if (reg && reg.update) reg.update();
       }).catch((e) => {
         console.warn('[PWA] Falha ao registrar service worker:', e);

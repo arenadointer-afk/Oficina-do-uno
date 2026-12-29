@@ -683,6 +683,24 @@
       getDriverDoorWorldPos: getDriverDoorWorldPos,
       setDoorOpen: function (open) { st.doorTarget = open ? 1 : 0; },
       setEntryDip: function (v) { st.entryDip = v; },
+      setExteriorVisible: function (vis) {
+        var v = !!vis;
+        wheelGroup.visible = v;
+        ao.visible = v;
+        for (var bi = 0; bi < body.children.length; bi++) {
+          var ch = body.children[bi];
+          var isLamp = (spots.indexOf(ch) >= 0 || beams.indexOf(ch) >= 0 ||
+            (spots[0] && ch === spots[0].target) || (spots[1] && ch === spots[1].target));
+          if (isLamp) continue;
+          if (!v) {
+            if (ch.userData._prevVis === undefined) ch.userData._prevVis = ch.visible;
+            ch.visible = false;
+          } else if (ch.userData._prevVis !== undefined) {
+            ch.visible = ch.userData._prevVis;
+            delete ch.userData._prevVis;
+          }
+        }
+      },
       applyDamage: applyDamage,
       repair: repair,
       getHoodWorldPos: function () {
@@ -723,8 +741,8 @@
           var hasFuel = st.fuel > 0.05 && !st.engineBroken;
           var flatPenalty = st.flatTire ? 0.62 : 1.0;
           var dmgPenalty = (1.0 - (st.damage / 100) * 0.30) * flatPenalty;
-          var health = (0.72 + 0.28 * Math.min(1, Math.min(st.oil, st.water) / 40)) * dmgPenalty;
-          var maxSp = (hasFuel ? 19.5 : 0) * health;
+          var health = (0.85 + 0.15 * Math.min(1, Math.min(st.oil, st.water) / 40)) * dmgPenalty;
+          var maxSp = (hasFuel ? 34.0 : 0) * health;
 
           // Subtle steering pull toward the punctured flat tire!
           if (st.flatTire && Math.abs(st.speed) > 1.2) {
@@ -741,9 +759,9 @@
                 burnout = (1 - st.speed / 4.8) * 0.78;
                 skidAmt = Math.max(skidAmt, burnout * 0.85);
               }
-              st.speed += 8.2 * health * dt;
-            } else if (thr < 0 && hasFuel && st.speed > -7.5) {
-              st.speed -= 6.8 * dt;
+              st.speed += 16.5 * health * dt;
+            } else if (thr < 0 && hasFuel && st.speed > -13.0) {
+              st.speed -= 12.5 * dt;
             } else if (brk) {
               var d = (handbrake ? 18 : 15) * dt;
               if (Math.abs(st.speed) > 2.8) skidAmt = Math.min(1, Math.abs(st.speed) / 11);
@@ -769,7 +787,7 @@
             st.psi = Math.max(0, st.psi - dist * 0.004);
           }
 
-          sound.updateEngine(hasFuel, Math.min(1, Math.abs(st.speed) / 18 + burnout * 0.5), (thr > 0 ? 1 : 0));
+          sound.updateEngine(hasFuel, Math.min(1, Math.abs(st.speed) / 28 + burnout * 0.5), (thr > 0 ? 1 : 0));
           if (sound.updateScreech) sound.updateScreech(st.airborne ? 0 : Math.max(burnout * 0.85, skidAmt * 0.9, st.flatTire && Math.abs(st.speed) > 3.5 ? 0.28 : 0));
         } else {
           if (!st.airborne) st.speed *= Math.exp(-5.0 * dt);
