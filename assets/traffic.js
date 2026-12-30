@@ -26,9 +26,30 @@
     var sirenPhase = 0;
     var onPoliceCatch = null;
 
+    var _tPerf = window.__UNO_PERF || {};
+    var _tMobile = _tPerf.isMobile != null
+      ? !!_tPerf.isMobile
+      : (/Android|iPhone|iPad|iPod/i.test(navigator.userAgent) ||
+        (window.matchMedia && window.matchMedia('(pointer: coarse)').matches));
+    var _tFast = !!(_tMobile || _tPerf.isSoftwareGl);
+
+    function makeCarPaintMat(opts) {
+      if (_tFast) {
+        return new THREE.MeshStandardMaterial({
+          color: opts.color,
+          metalness: opts.metalness != null ? Math.min(0.65, opts.metalness) : 0.45,
+          roughness: opts.roughness != null ? opts.roughness : 0.26,
+          envMapIntensity: 0.95,
+        });
+      }
+      return new THREE.MeshPhysicalMaterial(opts);
+    }
+
     var darkMat = new THREE.MeshStandardMaterial({ color: 0x191b1e, roughness: 0.90 });
     var tireMat = new THREE.MeshStandardMaterial({ color: 0x151618, roughness: 0.94 });
-    var glassMat = new THREE.MeshPhysicalMaterial({ color: 0x14222f, roughness: 0.08, metalness: 0.45, clearcoat: 1.0, transparent: true, opacity: 0.88 });
+    var glassMat = _tFast
+      ? new THREE.MeshStandardMaterial({ color: 0x14222f, roughness: 0.12, metalness: 0.42, transparent: true, opacity: 0.86 })
+      : new THREE.MeshPhysicalMaterial({ color: 0x14222f, roughness: 0.08, metalness: 0.45, clearcoat: 1.0, transparent: true, opacity: 0.88 });
     var chromeMat = new THREE.MeshStandardMaterial({ color: 0xd0d6de, roughness: 0.22, metalness: 0.88 });
     var headMat = new THREE.MeshStandardMaterial({ color: 0xfff4d6, emissive: 0xffe4a3, emissiveIntensity: 1.55, roughness: 0.15 });
     var tailMat = new THREE.MeshStandardMaterial({ color: 0x7f1d1d, emissive: 0xef4444, emissiveIntensity: 1.25, roughness: 0.20 });
@@ -108,7 +129,7 @@
       var wg = new THREE.Group();
       wg.position.set(x, y, z);
       var t = new THREE.Mesh(carWheelTireGeo, tireMat);
-      t.rotation.z = Math.PI / 2; t.castShadow = true; wg.add(t);
+      t.rotation.z = Math.PI / 2; t.castShadow = !_tFast; wg.add(t);
       var rm = new THREE.Mesh(carWheelRimGeo, chromeMat);
       rm.rotation.z = Math.PI / 2; wg.add(rm);
       for (var sp = 0; sp < 3; sp++) {
@@ -134,7 +155,7 @@
 
       addAo(g, wHalf * 2.65, lenHalf * 2.28);
 
-      var paintMat = new THREE.MeshPhysicalMaterial({
+      var paintMat = makeCarPaintMat({
         color: isPolice ? 0x0f1f3d : color,
         metalness: isPolice ? 0.48 : 0.56,
         roughness: 0.22,
@@ -144,12 +165,12 @@
       });
 
       var shell = new THREE.Mesh(geo, paintMat);
-      shell.castShadow = true; shell.receiveShadow = true;
+      shell.castShadow = !_tFast; shell.receiveShadow = !_tFast;
       bodyGrp.add(shell);
 
       // Police two-tone white doors & roof panel
       if (isPolice) {
-        var wPaint = new THREE.MeshPhysicalMaterial({ color: 0xf1f5f9, roughness: 0.26, clearcoat: 0.8 });
+        var wPaint = makeCarPaintMat({ color: 0xf1f5f9, roughness: 0.26, clearcoat: 0.8 });
         var doorPanel = new THREE.Mesh(new THREE.BoxGeometry(wHalf * 2 + 0.02, 0.42, 1.52), wPaint);
         doorPanel.position.set(0, 0.56, 0.02); bodyGrp.add(doorPanel);
         var roofPanel = new THREE.Mesh(new THREE.BoxGeometry(wHalf * 1.62, 0.14, 1.26), wPaint);
@@ -365,7 +386,7 @@
     );
 
     function loadSoundCarGlb(spec, bodyGrp, fallbackMeshes, fallbackWheels, cabinGroup) {
-      if (!window.GLTFLoader) return;
+      if (!window.GLTFLoader || _tFast) return;
       function doLoad() {
         var loader = new window.GLTFLoader();
         loader.load(
@@ -527,7 +548,7 @@
       var wg = new THREE.Group();
       wg.position.set(x, y, z);
       var t = new THREE.Mesh(busWheelTireGeo, tireMat);
-      t.rotation.z = Math.PI / 2; t.castShadow = true;
+      t.rotation.z = Math.PI / 2; t.castShadow = !_tFast;
       if (dual) t.scale.y = 1.55;
       wg.add(t);
       var rm = new THREE.Mesh(busWheelRimGeo, chromeMat);
@@ -543,14 +564,14 @@
       var bodyGrp = new THREE.Group();
       g.add(bodyGrp);
 
-      var paintMat = new THREE.MeshPhysicalMaterial({
+      var paintMat = makeCarPaintMat({
         color: color || 0xf5f5f4, roughness: 0.28, metalness: 0.22, clearcoat: 0.75,
       });
       var stripeMat = new THREE.MeshStandardMaterial({
         color: pick([0x0284c7, 0x15803d, 0xd97706, 0xb91c1c]), roughness: 0.35,
       });
       var shell = new THREE.Mesh(busGeo, paintMat);
-      shell.castShadow = true; shell.receiveShadow = true;
+      shell.castShadow = !_tFast; shell.receiveShadow = !_tFast;
       bodyGrp.add(shell);
 
       // Vibrant Brazilian urban livery stripe wrapping lower flanks
@@ -670,14 +691,14 @@
       var bodyGrp = new THREE.Group();
       g.add(bodyGrp);
 
-      var paintMat = new THREE.MeshPhysicalMaterial({
+      var paintMat = makeCarPaintMat({
         color: color || pick([0x15803d, 0xb91c1c, 0xd97706]), roughness: 0.34, metalness: 0.32, clearcoat: 0.65,
       });
       var rimMat = new THREE.MeshStandardMaterial({ color: 0xfacc15, roughness: 0.42, metalness: 0.25 });
 
       // Sculpted rounded engine hood & heavy chassis spine
       var hood = new THREE.Mesh(tractorHoodGeo, paintMat);
-      hood.castShadow = true; hood.receiveShadow = true; bodyGrp.add(hood);
+      hood.castShadow = !_tFast; hood.receiveShadow = !_tFast; bodyGrp.add(hood);
       var chassis = new THREE.Mesh(new THREE.BoxGeometry(0.76, 0.36, 2.35), darkMat);
       chassis.position.set(0, 0.64, -0.18); chassis.castShadow = true; bodyGrp.add(chassis);
 
@@ -766,16 +787,16 @@
       var bodyGrp = new THREE.Group();
       g.add(bodyGrp);
 
-      var paintMat = new THREE.MeshPhysicalMaterial({
+      var paintMat = makeCarPaintMat({
         color: color || pick([0x0284c7, 0xd97706, 0x16a34a, 0xdc2626]), roughness: 0.28, metalness: 0.35, clearcoat: 0.8,
       });
       var canvasMat = new THREE.MeshStandardMaterial({ color: 0x1f2937, roughness: 0.86 });
 
       // Curved front fairing cowl + wide rear sculpted passenger/cargo tub
       var cowl = new THREE.Mesh(trikeCowlGeo, paintMat);
-      cowl.castShadow = true; bodyGrp.add(cowl);
+      cowl.castShadow = !_tFast; bodyGrp.add(cowl);
       var tub = new THREE.Mesh(trikeTubGeo, paintMat);
-      tub.castShadow = true; bodyGrp.add(tub);
+      tub.castShadow = !_tFast; bodyGrp.add(tub);
 
       // Curved windshield + handlebars + rear canopy frame & arched canvas roof
       var ws = new THREE.Mesh(new THREE.PlaneGeometry(0.76, 0.56), glassMat);
@@ -1083,13 +1104,13 @@
       var procMeshGrp = new THREE.Group();
       bikeBody.add(procMeshGrp);
 
-      var bodyMat = new THREE.MeshPhysicalMaterial({
+      var bodyMat = makeCarPaintMat({
         color: color, roughness: 0.22, metalness: 0.62, clearcoat: 1.0, clearcoatRoughness: 0.09, envMapIntensity: 1.35,
       });
       var rubberMat = new THREE.MeshStandardMaterial({ color: 0x16171a, roughness: 0.92, metalness: 0.0 });
       var engineMat = new THREE.MeshStandardMaterial({ color: 0x2a2e35, roughness: 0.45, metalness: 0.72 });
       var seatMat = new THREE.MeshStandardMaterial({ color: 0x1f1c1b, roughness: 0.86, metalness: 0.05 });
-      var visorMat = new THREE.MeshPhysicalMaterial({ color: 0x0b1220, roughness: 0.08, metalness: 0.55, clearcoat: 1.0 });
+      var visorMat = makeCarPaintMat({ color: 0x0b1220, roughness: 0.08, metalness: 0.55, clearcoat: 1.0 });
       var jacket = new THREE.MeshStandardMaterial({ color: pick([0x1f2428, 0x7c2020, 0x243b5a, 0x2b3036]), roughness: 0.82 });
       var pantsMat = new THREE.MeshStandardMaterial({ color: pick(pantsPalette), roughness: 0.90 });
       var helmet = new THREE.MeshStandardMaterial({ color: pick([0xe6e8ea, 0x1a1c1f, 0xd63636, 0x2455a4, 0xf59e0b]), roughness: 0.22, metalness: 0.35 });
@@ -1235,7 +1256,7 @@
       var procMeshGrp = new THREE.Group();
       bikeBody.add(procMeshGrp);
 
-      var frameMat = new THREE.MeshPhysicalMaterial({
+      var frameMat = makeCarPaintMat({
         color: color, roughness: 0.28, metalness: 0.52, clearcoat: 0.85, clearcoatRoughness: 0.12,
       });
       var rubberMat = new THREE.MeshStandardMaterial({ color: 0x18191c, roughness: 0.92, metalness: 0.0 });
@@ -2556,6 +2577,7 @@
     }
 
     function applyShadowLod(actor, obj, active) {
+      if (_tFast) return;
       if (actor._shOn === active || !obj) return;
       actor._shOn = active;
       if (!actor._shMeshes) {
@@ -2686,8 +2708,8 @@
       }
 
       var closestPoliceD = 999;
-      var vehLodSq = isLowMidTraffic ? (22 * 22) : (isMobileTraffic ? (28 * 28) : (38 * 38));
-      var pedLodSq = isLowMidTraffic ? (16 * 16) : (isMobileTraffic ? (22 * 22) : (32 * 32));
+      var vehLodSq = _tFast ? (18 * 18) : (38 * 38);
+      var pedLodSq = _tFast ? (12 * 12) : (32 * 32);
       for (var i = 0; i < vehicles.length; i++) {
         var v = vehicles[i];
         if (v.playerDriven) continue;
@@ -3167,8 +3189,12 @@
         pd.g.rotation.y = pd.yaw;
       }
       // Animate beach swimmers bobbing in waves, sunbathers & playing kids!
+      var beachCullSq = _tFast ? (72 * 72) : (160 * 160);
       for (var bi = 0; bi < beachNpcs.length; bi++) {
         var bn = beachNpcs[bi];
+        var bdx = (bn.x != null ? bn.x : bn.homeX) - focusX;
+        var bdz = (bn.z != null ? bn.z : bn.homeZ) - focusZ;
+        if (!bn.fallen && (bdx * bdx + bdz * bdz) > beachCullSq) continue;
         if (bn.fallen) {
           bn.fallTimer -= dt;
           bn.fallAngle = (bn.fallAngle || 0) + (1.48 - (bn.fallAngle || 0)) * Math.min(1, dt * 10);

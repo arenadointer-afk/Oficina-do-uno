@@ -27,17 +27,28 @@
     (navigator.deviceMemory && navigator.deviceMemory <= 5) ||
     (navigator.hardwareConcurrency && navigator.hardwareConcurrency <= 6)
   );
-  var liteMode = isSoftwareGl;
+  window.__UNO_PERF = {
+    isMobile: isMobile,
+    isLowMidMobile: isLowMidMobile,
+    isSoftwareGl: isSoftwareGl,
+  };
+  var liteMode = isSoftwareGl || isMobile;
   var shadowFrameCounter = 0;
+  var dynamicDpr = isSoftwareGl ? 1 : (isMobile ? 1 : Math.min(window.devicePixelRatio || 1, 1.5));
+  var minDynamicDpr = isMobile ? 0.68 : 0.85;
+  var emaFrameMs = 16.6;
+  var governorCooldown = 2.0;
+  var bloomAutoDisabled = false;
 
   function getTargetPixelRatio() {
-    if (isSoftwareGl || liteMode || isLowMidMobile) return 1;
-    return Math.min(window.devicePixelRatio || 1, isMobile ? 1.25 : 2);
+    if (isSoftwareGl) return 1;
+    var cap = liteMode ? (isMobile ? 1 : 1.15) : (isMobile ? 1 : Math.min(window.devicePixelRatio || 1, 1.5));
+    return Math.max(minDynamicDpr, Math.min(cap, dynamicDpr));
   }
 
   // === Renderer — ACESFilmicToneMapping + Exposure 0.90 ===
   var renderer = new THREE.WebGLRenderer({
-    antialias: !isSoftwareGl && !isLowMidMobile,
+    antialias: !isSoftwareGl && !isMobile,
     powerPreference: 'high-performance',
   });
   if ('outputColorSpace' in renderer && 'SRGBColorSpace' in THREE) {
@@ -47,28 +58,28 @@
   }
   renderer.toneMapping = THREE.ACESFilmicToneMapping;
   renderer.toneMappingExposure = 0.90;
-  renderer.shadowMap.enabled = !isSoftwareGl;
+  renderer.shadowMap.enabled = !liteMode && !isSoftwareGl;
   renderer.shadowMap.type = THREE.PCFShadowMap || THREE.PCFSoftShadowMap;
   if (isMobile) {
     renderer.shadowMap.autoUpdate = false;
-    renderer.shadowMap.needsUpdate = true;
+    renderer.shadowMap.needsUpdate = renderer.shadowMap.enabled;
   }
   renderer.setPixelRatio(getTargetPixelRatio());
   renderer.setSize(window.innerWidth, window.innerHeight);
   $('canvas-host').appendChild(renderer.domElement);
 
   var scene = new THREE.Scene();
-  var camera = new THREE.PerspectiveCamera(60, window.innerWidth / window.innerHeight, 0.2, isMobile ? 230 : 320);
+  var camera = new THREE.PerspectiveCamera(60, window.innerWidth / window.innerHeight, 0.2, isMobile ? 165 : 260);
 
   // Build Textures, FX Pool, World, Living Traffic/NPCs, Fiat Uno-S & Mechanic
-  var maxAniso = isSoftwareGl ? 1 : Math.min(isMobile ? 2 : 8, renderer.capabilities.getMaxAnisotropy() || 1);
-  var tex = window.UnoTex.createAll(maxAniso);
+  var maxAniso = (isSoftwareGl || isMobile) ? 1 : Math.min(4, renderer.capabilities.getMaxAnisotropy() || 1);
+  var tex = window.UnoTex.createAll(maxAniso, isMobile || isSoftwareGl);
   var sound = window.UnoSound;
   var fx = window.createEffects(scene, tex);
   var world = window.buildWorld(scene, renderer, tex);
   var traffic = window.createTrafficSystem(scene, tex);
 
-  // === Lightweight HDR Post-Processing (Desktop GPU only — skipped on Mobile & Software GL for smooth FPS/RAM) ===
+  // === Lightweight HDR Post-Processing (Desktop GPU only — quarter-res bloom for smooth FPS) ===
   var composer = null;
   var bloomPass = null;
   if (!isMobile && !isSoftwareGl && window.EffectComposer && window.RenderPass && window.UnrealBloomPass && window.ShaderPass && window.OutputPass) {
@@ -79,10 +90,10 @@
       composer.setSize(cw, ch);
       composer.addPass(new window.RenderPass(scene, camera));
       bloomPass = new window.UnrealBloomPass(
-        new THREE.Vector2(Math.max(1, Math.floor(cw / 2)), Math.max(1, Math.floor(ch / 2))),
-        0.22,
-        0.35,
-        0.95
+        new THREE.Vector2(Math.max(1, Math.floor(cw / 4)), Math.max(1, Math.floor(ch / 4))),
+        0.20,
+        0.32,
+        0.96
       );
       composer.addPass(bloomPass);
       var gradeShader = {
@@ -330,6 +341,7 @@
   var walkControls = $('walk-controls');
   var btnLights = $('btn-lights');
   var btnQuality = $('btn-quality');
+  if (btnQuality) btnQuality.textContent = liteMode ? 'Gráf: Leve' : 'Gráf: Alto';
   var btnMute = $('btn-mute');
   var btnSettings = $('btn-settings');
   var settingsModal = $('settings-modal');
@@ -2858,9 +2870,12 @@
   }
   function handleToggleQuality() {
     liteMode = !liteMode;
+    bloomAutoDisabled = liteMode;
+    dynamicDpr = liteMode ? (isMobile ? 0.9 : 1.0) : (isMobile ? 1.0 : Math.min(window.devicePixelRatio || 1, 1.5));
     renderer.shadowMap.enabled = !liteMode && !isSoftwareGl;
     if (renderer.shadowMap.enabled) renderer.shadowMap.needsUpdate = true;
     renderer.setPixelRatio(getTargetPixelRatio());
+    if (composer) composer.setPixelRatio(renderer.getPixelRatio());
     btnQuality.textContent = liteMode ? 'Gráf: Leve' : 'Gráf: Alto';
     showMsg(liteMode ? 'Modo desempenho leve ativado.' : 'Sombras suaves e faróis ativados.', 2.0);
     saveGame(true);
@@ -3138,7 +3153,7 @@
       composer.setSize(rw, rh);
     }
     if (bloomPass) {
-      bloomPass.resolution.set(Math.max(1, Math.floor(rw / 2)), Math.max(1, Math.floor(rh / 2)));
+      bloomPass.resolution.set(Math.max(1, Math.floor(rw / 4)), Math.max(1, Math.floor(rh / 4)));
     }
   });
 
@@ -3730,7 +3745,7 @@
       needs.thirst = Math.max(0, needs.thirst - 0.025 * dt);
       needs.sleep = Math.max(0, needs.sleep - (nfNow > 0.45 ? 0.020 : 0.013) * dt);
       autoSaveTimer += dt;
-      if (autoSaveTimer >= 3.0) {
+      if (autoSaveTimer >= 10.0) {
         autoSaveTimer = 0;
         saveGame(true);
       }
@@ -3742,14 +3757,41 @@
     var targetExp = 0.92 + nfExp * 0.22 + sunsetBoost;
     renderer.toneMappingExposure += (targetExp - renderer.toneMappingExposure) * Math.min(1, dt * 1.4);
 
-    // Throttle shadow map rendering on mobile to cut shadow-pass GPU cost by 50-67%
-    if (isMobile && renderer.shadowMap.enabled) {
-      shadowFrameCounter++;
-      var shStep = isLowMidMobile ? 3 : 2;
-      if (shadowFrameCounter % shStep === 0) renderer.shadowMap.needsUpdate = true;
+    // Real-time Adaptive FPS Governor (smooth DPR scaling & auto-bloom fallback on slow frames)
+    if (started && !isSoftwareGl) {
+      var rawMs = dt * 1000;
+      if (rawMs > 4 && rawMs < 150) {
+        emaFrameMs = emaFrameMs * 0.92 + rawMs * 0.08;
+      }
+      governorCooldown -= dt;
+      if (governorCooldown <= 0) {
+        var maxDprNow = liteMode ? (isMobile ? 1.0 : 1.15) : (isMobile ? 1.0 : Math.min(window.devicePixelRatio || 1, 1.5));
+        if (emaFrameMs > 26 && !bloomAutoDisabled && composer && !isMobile) {
+          bloomAutoDisabled = true;
+          governorCooldown = 2.0;
+        } else if (emaFrameMs > 28 && dynamicDpr > minDynamicDpr + 0.02) {
+          dynamicDpr = Math.max(minDynamicDpr, +(dynamicDpr - 0.12).toFixed(2));
+          renderer.setPixelRatio(getTargetPixelRatio());
+          if (composer) composer.setPixelRatio(renderer.getPixelRatio());
+          governorCooldown = 2.2;
+        } else if (emaFrameMs < 14 && dynamicDpr < maxDprNow - 0.02) {
+          dynamicDpr = Math.min(maxDprNow, +(dynamicDpr + 0.08).toFixed(2));
+          renderer.setPixelRatio(getTargetPixelRatio());
+          if (composer) composer.setPixelRatio(renderer.getPixelRatio());
+          governorCooldown = 3.5;
+        } else {
+          governorCooldown = 1.0;
+        }
+      }
     }
 
-    if (composer && !liteMode && !isSoftwareGl) {
+    // Throttle shadow map rendering on mobile to cut shadow-pass GPU cost by 75%
+    if (isMobile && renderer.shadowMap.enabled) {
+      shadowFrameCounter++;
+      if (shadowFrameCounter % 4 === 0) renderer.shadowMap.needsUpdate = true;
+    }
+
+    if (composer && !liteMode && !isSoftwareGl && !bloomAutoDisabled) {
       composer.render();
     } else {
       renderer.render(scene, camera);
@@ -3757,7 +3799,7 @@
 
     hudTimer -= dt;
     if (hudTimer <= 0) {
-      hudTimer = 0.12;
+      hudTimer = isMobile ? 0.18 : 0.12;
       if (hudClock && world.getTimeString) hudClock.textContent = world.getTimeString();
       if (started) {
         syncUI();

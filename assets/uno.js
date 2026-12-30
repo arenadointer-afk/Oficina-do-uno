@@ -13,6 +13,10 @@
   }
 
   function createUnoS(scene, tex, startX, startZ, startYaw) {
+    var _uPerf = window.__UNO_PERF || {};
+    var isFastUno = !!(_uPerf.isMobile || _uPerf.isSoftwareGl ||
+      /Android|iPhone|iPad|iPod/i.test(navigator.userAgent) ||
+      (window.matchMedia && window.matchMedia('(pointer: coarse)').matches));
     var root = new THREE.Group();
     root.position.set(startX || 0, 0, startZ || 0);
     root.rotation.y = startYaw || 0;
@@ -55,29 +59,45 @@
     var usingGlb = false;
 
     // === PBR Materials ===
-    var paintMat = new THREE.MeshPhysicalMaterial({
-      color: 0x5E1418,
-      metalness: 0.68,
-      roughness: 0.22,
-      clearcoat: 1.0,
-      clearcoatRoughness: 0.075,
-      envMapIntensity: 1.38,
-    });
+    var paintMat = isFastUno
+      ? new THREE.MeshStandardMaterial({
+          color: 0x5E1418,
+          metalness: 0.62,
+          roughness: 0.24,
+          envMapIntensity: 1.05,
+        })
+      : new THREE.MeshPhysicalMaterial({
+          color: 0x5E1418,
+          metalness: 0.68,
+          roughness: 0.22,
+          clearcoat: 1.0,
+          clearcoatRoughness: 0.075,
+          envMapIntensity: 1.38,
+        });
     var bumperMat = new THREE.MeshStandardMaterial({ color: 0x1b1d20, roughness: 0.88, metalness: 0.04 });
     var darkBayMat = new THREE.MeshStandardMaterial({ color: 0x17181b, roughness: 0.90, metalness: 0.15 });
     var trimMat = new THREE.MeshStandardMaterial({ color: 0x22252a, roughness: 0.72, metalness: 0.22 });
     var doorCardMat = new THREE.MeshStandardMaterial({ color: 0x2d3036, roughness: 0.88, metalness: 0.05 });
     var chromeMat = new THREE.MeshStandardMaterial({ color: 0xd0d6dc, roughness: 0.18, metalness: 0.92 });
-    var glassMat = new THREE.MeshPhysicalMaterial({
-      color: 0x141d24,
-      metalness: 0.10,
-      roughness: 0.05,
-      clearcoat: 1.0,
-      clearcoatRoughness: 0.05,
-      transparent: true,
-      opacity: 0.82,
-      envMapIntensity: 1.65,
-    });
+    var glassMat = isFastUno
+      ? new THREE.MeshStandardMaterial({
+          color: 0x141d24,
+          metalness: 0.15,
+          roughness: 0.08,
+          transparent: true,
+          opacity: 0.82,
+          envMapIntensity: 1.15,
+        })
+      : new THREE.MeshPhysicalMaterial({
+          color: 0x141d24,
+          metalness: 0.10,
+          roughness: 0.05,
+          clearcoat: 1.0,
+          clearcoatRoughness: 0.05,
+          transparent: true,
+          opacity: 0.82,
+          envMapIntensity: 1.65,
+        });
     var tireMat = new THREE.MeshStandardMaterial({ color: 0x18191b, roughness: 0.92, metalness: 0.0 });
     var rimMat = new THREE.MeshStandardMaterial({ color: 0x2a2d32, roughness: 0.35, metalness: 0.78 });
     var headMatL = new THREE.MeshStandardMaterial({
@@ -156,10 +176,12 @@
     addBox(0.028, 0.55, 0.055, trimMat, 0.04, 0.51, 1.02, driverDoorPivot, false);
     addBox(0.018, 0.48, 0.92, glassMat, 0.045, 0.50, 0.56, driverDoorPivot, false);
 
-    // Warm interior cabin dome light (fades ON whenever the door opens — works on BOTH procedural & .glb!)
-    var domeLight = new THREE.PointLight(0xffd796, 0, 4.5, 1.8);
-    domeLight.position.set(-0.2, 1.24, 0.12);
-    body.add(domeLight);
+    // Warm interior cabin dome light (skipped on mobile to avoid adding an extra per-pixel light to every shader)
+    var domeLight = isFastUno ? { intensity: 0 } : new THREE.PointLight(0xffd796, 0, 4.5, 1.8);
+    if (!isFastUno) {
+      domeLight.position.set(-0.2, 1.24, 0.12);
+      body.add(domeLight);
+    }
 
     // === 2. Hollow Front Engine Bay (Z=-1.78..-0.64) + Detailed Engine ===
     addBox(0.16, 0.48, 1.14, paintMat, -0.72, 0.58, -1.21, procGroup);
@@ -285,13 +307,15 @@
     var spots = [];
     var beams = [];
     for (var lx = -1; lx <= 1; lx += 2) {
-      var spot = new THREE.SpotLight(0xffdca0, 0, 32, Math.PI * 0.24, 0.6, 1.4);
-      spot.position.set(lx * 0.50, 0.60, -1.86);
-      var tgt = new THREE.Object3D();
-      tgt.position.set(lx * 0.6, -0.4, -16);
-      body.add(tgt);
-      spot.target = tgt;
-      body.add(spot);
+      var spot = isFastUno ? { intensity: 0 } : new THREE.SpotLight(0xffdca0, 0, 32, Math.PI * 0.24, 0.6, 1.4);
+      if (!isFastUno) {
+        spot.position.set(lx * 0.50, 0.60, -1.86);
+        var tgt = new THREE.Object3D();
+        tgt.position.set(lx * 0.6, -0.4, -16);
+        body.add(tgt);
+        spot.target = tgt;
+        body.add(spot);
+      }
       spots.push(spot);
 
       var cone = new THREE.Mesh(new THREE.ConeGeometry(1.6, 8.2, 12, 1, true), beamMat);
@@ -382,8 +406,8 @@
           );
           model.traverse(function (child) {
             if (!child.isMesh) return;
-            child.castShadow = !isLowMidUno;
-            child.receiveShadow = true;
+            child.castShadow = !isFastUno;
+            child.receiveShadow = !isFastUno;
             var mats = Array.isArray(child.material) ? child.material : [child.material];
             var nextMats = mats.map(function (mat) {
               if (!mat) return mat;
@@ -393,16 +417,25 @@
               if (glassRegex.test(mName) || glassRegex.test(cName)) return mat;
               if (bodyPaintRegex.test(mName) || bodyPaintRegex.test(cName)) {
                 paintedCount++;
-                return new THREE.MeshPhysicalMaterial({
-                  color: 0x5E1418,
-                  metalness: 0.68,
-                  roughness: 0.22,
-                  clearcoat: 1.0,
-                  clearcoatRoughness: 0.075,
-                  normalMap: mat.normalMap || null,
-                  side: THREE.DoubleSide,
-                  envMapIntensity: 1.38,
-                });
+                return isFastUno
+                  ? new THREE.MeshStandardMaterial({
+                      color: 0x5E1418,
+                      metalness: 0.62,
+                      roughness: 0.24,
+                      normalMap: mat.normalMap || null,
+                      side: THREE.DoubleSide,
+                      envMapIntensity: 1.05,
+                    })
+                  : new THREE.MeshPhysicalMaterial({
+                      color: 0x5E1418,
+                      metalness: 0.68,
+                      roughness: 0.22,
+                      clearcoat: 1.0,
+                      clearcoatRoughness: 0.075,
+                      normalMap: mat.normalMap || null,
+                      side: THREE.DoubleSide,
+                      envMapIntensity: 1.38,
+                    });
               }
               return mat;
             });

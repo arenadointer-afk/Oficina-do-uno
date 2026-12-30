@@ -197,23 +197,42 @@
     }
 
     function makeRemoteVehicle() {
+      var _mpPerf = window.__UNO_PERF || {};
+      var _mpFast = !!(_mpPerf.isMobile || _mpPerf.isSoftwareGl ||
+        /Android|iPhone|iPad|iPod/i.test(navigator.userAgent) ||
+        (window.matchMedia && window.matchMedia('(pointer: coarse)').matches));
       var vg = new THREE.Group();
-      var bodyMat = new THREE.MeshPhysicalMaterial({
-        color: 0x5E1418,
-        roughness: 0.22,
-        metalness: 0.60,
-        clearcoat: 1.0,
-        clearcoatRoughness: 0.095,
-        envMapIntensity: 1.32,
-      });
-      var glassMat = new THREE.MeshPhysicalMaterial({
-        color: 0x1e293b,
-        roughness: 0.06,
-        metalness: 0.45,
-        clearcoat: 1.0,
-        transparent: true,
-        opacity: 0.62,
-      });
+      var bodyMat = _mpFast
+        ? new THREE.MeshStandardMaterial({
+            color: 0x5E1418,
+            roughness: 0.25,
+            metalness: 0.56,
+            envMapIntensity: 0.95,
+          })
+        : new THREE.MeshPhysicalMaterial({
+            color: 0x5E1418,
+            roughness: 0.22,
+            metalness: 0.60,
+            clearcoat: 1.0,
+            clearcoatRoughness: 0.095,
+            envMapIntensity: 1.32,
+          });
+      var glassMat = _mpFast
+        ? new THREE.MeshStandardMaterial({
+            color: 0x1e293b,
+            roughness: 0.12,
+            metalness: 0.42,
+            transparent: true,
+            opacity: 0.62,
+          })
+        : new THREE.MeshPhysicalMaterial({
+            color: 0x1e293b,
+            roughness: 0.06,
+            metalness: 0.45,
+            clearcoat: 1.0,
+            transparent: true,
+            opacity: 0.62,
+          });
       var wheelMat = new THREE.MeshStandardMaterial({ color: 0x151618, roughness: 0.92, metalness: 0.0 });
       var rimMat = new THREE.MeshStandardMaterial({ color: 0xcbd5e1, roughness: 0.30, metalness: 0.85 });
       var hlMat = new THREE.MeshStandardMaterial({ color: 0xfff4d6, emissive: 0xffe4a3, emissiveIntensity: 1.65, roughness: 0.15 });
@@ -532,17 +551,19 @@
         var d = r.data;
         if (r.actionT > 0) r.actionT = Math.max(0, r.actionT - dt);
 
-        // Distance-based shadow LOD culling for remote vehicles/players
-        var rdxRef = r.x - refX, rdzRef = r.z - refZ;
-        var shOn = (rdxRef * rdxRef + rdzRef * rdzRef) < shDistSq;
-        if (r._shOn !== shOn) {
-          r._shOn = shOn;
-          if (!r._shMeshes) {
-            r._shMeshes = [];
-            r.av.g.traverse(function (ch) { if (ch.isMesh && ch.castShadow) r._shMeshes.push(ch); });
-            r.rv.g.traverse(function (ch) { if (ch.isMesh && ch.castShadow) r._shMeshes.push(ch); });
+        // Distance-based shadow LOD culling for remote vehicles/players (skipped when fast/no-shadows)
+        if (!(window.__UNO_PERF && (window.__UNO_PERF.isMobile || window.__UNO_PERF.isSoftwareGl))) {
+          var rdxRef = r.x - refX, rdzRef = r.z - refZ;
+          var shOn = (rdxRef * rdxRef + rdzRef * rdzRef) < shDistSq;
+          if (r._shOn !== shOn) {
+            r._shOn = shOn;
+            if (!r._shMeshes) {
+              r._shMeshes = [];
+              r.av.g.traverse(function (ch) { if (ch.isMesh && ch.castShadow) r._shMeshes.push(ch); });
+              r.rv.g.traverse(function (ch) { if (ch.isMesh && ch.castShadow) r._shMeshes.push(ch); });
+            }
+            for (var sm = 0; sm < r._shMeshes.length; sm++) r._shMeshes[sm].castShadow = shOn;
           }
-          for (var sm = 0; sm < r._shMeshes.length; sm++) r._shMeshes[sm].castShadow = shOn;
         }
 
         // Passenger riding inside a car!

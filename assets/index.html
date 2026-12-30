@@ -467,7 +467,7 @@
     }
     .aux-btn.active { background: #f2b705; color: #191410; border-color: #f2b705; }
     .aux-btn.hb { color: #f5c342; border-color: rgba(245, 195, 66, 0.58); }
-    .aux-btn.pressed { filter: brightness(1.22); transform: scale(0.95); }
+    .aux-btn.pressed { opacity: 0.78; transform: scale(0.95); }
 
     .pedals { display: flex; align-items: flex-end; gap: 10px; }
     .p-brake {
@@ -482,7 +482,7 @@
       border: 2px solid rgba(200, 255, 218, 0.48); font-size: 12px; font-weight: 900;
       box-shadow: 0 6px 18px rgba(0, 0, 0, 0.42);
     }
-    .p-brake.pressed, .p-gas.pressed { filter: brightness(1.22); transform: scale(0.95); }
+    .p-brake.pressed, .p-gas.pressed { opacity: 0.78; transform: scale(0.95); }
 
     /* Speedometer (Bottom-left neatly above virtual steering joystick) */
     #speedo {
@@ -901,7 +901,7 @@
     window.ShaderPass = ShaderPass;
     window.OutputPass = OutputPass;
 
-    const BUILD_TAG = 'v=29';
+    const BUILD_TAG = 'v=30';
     const scripts = [
       'textures.js',
       'audio.js',
@@ -944,7 +944,7 @@
 
     // Register Service Worker + in-app Android/iOS install prompt
     if ('serviceWorker' in navigator) {
-      navigator.serviceWorker.register('/sw.js?v=29').then((reg) => {
+      navigator.serviceWorker.register('/sw.js?v=30').then((reg) => {
         if (reg && reg.update) reg.update();
       }).catch((e) => {
         console.warn('[PWA] Falha ao registrar service worker:', e);

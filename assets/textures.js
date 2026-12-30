@@ -32,8 +32,8 @@
     return t;
   }
 
-  function makeAsphalt(aniso) {
-    const s = 512;
+  function makeAsphalt(aniso, isFastMode) {
+    const s = isFastMode ? 256 : 512;
     const c = makeCanvas(s, s);
     const ctx = c.getContext('2d');
     const r = makeCanvas(s, s);
@@ -116,8 +116,8 @@
     return Math.min(1, d1 + d2);
   }
 
-  function makeConcrete(aniso, darker) {
-    const s = 512;
+  function makeConcrete(aniso, darker, isFastMode) {
+    const s = isFastMode ? 256 : 512;
     const c = makeCanvas(s, s);
     const ctx = c.getContext('2d');
     const r = makeCanvas(s, s);
@@ -447,13 +447,14 @@
   }
 
   window.UnoTex = {
-    createAll: function (aniso) {
+    createAll: function (aniso, fastMode) {
       const a = Math.min(8, aniso || 4);
+      const isFast = !!fastMode;
       const grassPack = makeGrass(a);
       return {
-        asphalt: makeAsphalt(a),
-        concrete: makeConcrete(a, false),
-        shopFloor: makeConcrete(a, true),
+        asphalt: makeAsphalt(a, isFast),
+        concrete: makeConcrete(a, false, isFast),
+        shopFloor: makeConcrete(a, true, isFast),
         roof: makeTileRoof(a),
         grass: grassPack.map,
         grassBump: grassPack.bumpMap,

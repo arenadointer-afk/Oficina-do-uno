@@ -154,10 +154,14 @@
       if (/outfit_top/.test(mName)) outfitMats.top = mat;
       if (/outfit_bottom/.test(mName)) outfitMats.bottom = mat;
 
+      var _mPerf = window.__UNO_PERF || {};
+      var _mFast = !!(_mPerf.isMobile || _mPerf.isSoftwareGl ||
+        /Android|iPhone|iPad|iPod/i.test(navigator.userAgent) ||
+        (window.matchMedia && window.matchMedia('(pointer: coarse)').matches));
       var sk = new THREE.SkinnedMesh(geo, mat);
       sk.name = src.name;
-      sk.castShadow = !/eye|teeth|lash/.test(mName);
-      sk.receiveShadow = true;
+      sk.castShadow = !_mFast && !/eye|teeth|lash/.test(mName);
+      sk.receiveShadow = !_mFast;
       sk.frustumCulled = false;
       sk.bind(skeleton);
       holder.add(sk);

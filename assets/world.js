@@ -117,11 +117,18 @@
       return matCache[key];
     }
 
+    var _wPerf = window.__UNO_PERF || {};
+    var _wMobile = _wPerf.isMobile != null
+      ? !!_wPerf.isMobile
+      : (/Android|iPhone|iPad|iPod/i.test(navigator.userAgent) ||
+        (window.matchMedia && window.matchMedia('(pointer: coarse)').matches));
+    var _wFast = !!(_wMobile || _wPerf.isSoftwareGl);
+
     function addMeshBox(parent, w, h, d, mat, x, y, z, shadow) {
       var m = new THREE.Mesh(unitBoxGeo, mat);
       m.scale.set(w, h, d);
       m.position.set(x, y, z);
-      if (shadow !== false) { m.castShadow = true; m.receiveShadow = true; }
+      if (shadow !== false && !_wFast) { m.castShadow = true; m.receiveShadow = true; }
       parent.add(m);
       return m;
     }
@@ -200,7 +207,7 @@
         'float fbm3(vec2 p) {',
         '  float v = 0.0, a = 0.52;',
         '  mat2 rot = mat2(0.80, -0.60, 0.60, 0.80);',
-        '  for (int i = 0; i < 3; i++) {',
+        _wFast ? '  for (int i = 0; i < 2; i++) {' : '  for (int i = 0; i < 3; i++) {',
         '    v += a * vnoise(p);',
         '    p = rot * p * 2.07 + vec2(13.7, 7.3);',
         '    a *= 0.48;',
@@ -329,15 +336,15 @@
       (navigator.deviceMemory && navigator.deviceMemory <= 5) ||
       (navigator.hardwareConcurrency && navigator.hardwareConcurrency <= 6)
     );
-    var shadowMapRes = isLowMidMobile ? 512 : ((isMobileGpu || isSwGpu) ? 1024 : 2048);
+    var shadowMapRes = _wMobile ? 512 : (isSwGpu ? 512 : 1024);
 
     var sun = new THREE.DirectionalLight(0xfff0d4, 2.35);
     sun.position.set(55, 42, -48);
-    sun.castShadow = true;
+    sun.castShadow = !_wFast;
     sun.shadow.mapSize.set(shadowMapRes, shadowMapRes);
     sun.shadow.camera.near = 10;
     sun.shadow.camera.far = 160;
-    var sd = 36;
+    var sd = 32;
     var shadowTexelSize = (sd * 2) / shadowMapRes;
     sun.shadow.camera.left = -sd;
     sun.shadow.camera.right = sd;
@@ -348,28 +355,20 @@
     scene.add(sun);
     scene.add(sun.target);
 
-    scene.fog = new THREE.FogExp2(0xc4b099, 0.0072);
+    scene.fog = new THREE.FogExp2(0xc4b099, _wMobile ? 0.0086 : 0.0072);
 
     // === 2. Shared Procedural PBR Materials ===
-    var asphaltChunkTex = tex.asphalt.map.clone();
-    asphaltChunkTex.needsUpdate = true;
-    asphaltChunkTex.repeat.set(9, 9);
-    var asphaltRoughTex = tex.asphalt.roughnessMap.clone();
-    asphaltRoughTex.needsUpdate = true;
-    asphaltRoughTex.repeat.set(9, 9);
-    var asphaltBumpTex = tex.asphalt.bumpMap ? tex.asphalt.bumpMap.clone() : null;
-    if (asphaltBumpTex) {
-      asphaltBumpTex.needsUpdate = true;
-      asphaltBumpTex.repeat.set(9, 9);
-    }
+    tex.asphalt.map.repeat.set(9, 9);
+    tex.asphalt.roughnessMap.repeat.set(9, 9);
+    if (tex.asphalt.bumpMap) tex.asphalt.bumpMap.repeat.set(9, 9);
     var asphaltMat = new THREE.MeshStandardMaterial({
-      map: asphaltChunkTex,
-      roughnessMap: asphaltRoughTex,
-      bumpMap: asphaltBumpTex,
+      map: tex.asphalt.map,
+      roughnessMap: _wFast ? null : tex.asphalt.roughnessMap,
+      bumpMap: _wFast ? null : (tex.asphalt.bumpMap || null),
       bumpScale: 0.038,
-      roughness: 1.0,
+      roughness: _wFast ? 0.88 : 1.0,
       metalness: 0.05,
-      envMapIntensity: 0.92,
+      envMapIntensity: _wFast ? 0.62 : 0.92,
     });
 
     // === 2B. Mirrored Reflective Wet Road GLSL Shader + Rain Streaks ===
@@ -458,14 +457,14 @@
         '}',
       ].join('\n'),
     });
-    var wetMirrorGeo = new THREE.PlaneGeometry(160, 160);
+    var wetMirrorGeo = new THREE.PlaneGeometry(_wFast ? 96 : 160, _wFast ? 96 : 160);
     var wetMirrorMesh = new THREE.Mesh(wetMirrorGeo, wetMirrorMat);
     wetMirrorMesh.rotation.x = -Math.PI / 2;
     wetMirrorMesh.position.y = 0.009;
     scene.add(wetMirrorMesh);
 
     // Lightweight Rain Streaks (1 draw call, fewer drops on mobile to reduce vertex uploads)
-    var RAIN_COUNT = isMobileGpu ? 120 : 220;
+    var RAIN_COUNT = _wFast ? 64 : 180;
     var rainPos = new Float32Array(RAIN_COUNT * 6);
     var rainSeeds = new Float32Array(RAIN_COUNT * 3);
     for (var ri = 0; ri < RAIN_COUNT; ri++) {
@@ -484,26 +483,26 @@
 
     var concreteMat = new THREE.MeshStandardMaterial({
       map: tex.concrete.map,
-      roughnessMap: tex.concrete.roughnessMap,
-      bumpMap: tex.concrete.bumpMap || null,
+      roughnessMap: _wFast ? null : tex.concrete.roughnessMap,
+      bumpMap: _wFast ? null : (tex.concrete.bumpMap || null),
       bumpScale: 0.04,
-      roughness: 1.0,
+      roughness: _wFast ? 0.9 : 1.0,
       metalness: 0.02,
-      envMapIntensity: 0.72,
+      envMapIntensity: _wFast ? 0.55 : 0.72,
     });
     tex.concrete.map.repeat.set(5, 3);
     tex.concrete.roughnessMap.repeat.set(5, 3);
     if (tex.concrete.bumpMap) tex.concrete.bumpMap.repeat.set(5, 3);
 
     var shopFloorMat = new THREE.MeshStandardMaterial({
-      map: tex.shopFloor.map, roughnessMap: tex.shopFloor.roughnessMap, roughness: 1.0, metalness: 0.06,
+      map: tex.shopFloor.map, roughnessMap: _wFast ? null : tex.shopFloor.roughnessMap, roughness: _wFast ? 0.86 : 1.0, metalness: 0.06,
     });
     tex.shopFloor.map.repeat.set(3, 3);
     tex.shopFloor.roughnessMap.repeat.set(3, 3);
 
     var grassMat = new THREE.MeshStandardMaterial({
       map: tex.grass,
-      bumpMap: tex.grassBump || null,
+      bumpMap: _wFast ? null : (tex.grassBump || null),
       bumpScale: 0.06,
       roughness: 0.96,
       metalness: 0.0,
@@ -512,14 +511,14 @@
     if (tex.grassBump) tex.grassBump.repeat.set(22, 22);
     var plazaGrassMat = new THREE.MeshStandardMaterial({
       color: 0x3b582c,
-      bumpMap: tex.grassBump || null,
+      bumpMap: _wFast ? null : (tex.grassBump || null),
       bumpScale: 0.05,
       roughness: 0.95,
     });
 
-    // GPU-Instanced roadside grass/shrub tufts (single draw call for 240 tufts!)
+    // GPU-Instanced roadside grass/shrub tufts (single draw call!)
     (function buildInstancedFoliage() {
-      var TUFT_COUNT = 240;
+      var TUFT_COUNT = _wFast ? 90 : 200;
       var bladeGeo = new THREE.ConeGeometry(0.18, 0.44, 4);
       bladeGeo.translate(0, 0.22, 0);
       var tuftMat = new THREE.MeshStandardMaterial({
@@ -879,7 +878,7 @@
     var darkLampBulbMat = new THREE.MeshBasicMaterial({ color: 0x262930 });
     var woodMat = new THREE.MeshStandardMaterial({ color: 0x5f422b, roughness: 0.82 });
     var roofMat = new THREE.MeshStandardMaterial({ map: tex.roof, roughness: 0.88 });
-    var wallBump = tex.wallBump || null;
+    var wallBump = _wFast ? null : (tex.wallBump || null);
     var wallMats = [
       new THREE.MeshStandardMaterial({ map: tex.wallBeige, bumpMap: wallBump, bumpScale: 0.04, roughness: 0.90 }),
       new THREE.MeshStandardMaterial({ map: tex.wallWarm, bumpMap: wallBump, bumpScale: 0.04, roughness: 0.90 }),
@@ -1644,12 +1643,12 @@
       addMeshBox(homeGroup, 1.6, 0.14, 0.42, steelMat, bx, 4.82, -13.5, false);
       addMeshBox(homeGroup, 1.4, 0.06, 0.30, bulbMat, bx, 4.74, -13.5, false);
     }
-    var shopLight1 = new THREE.PointLight(0xffcb5c, 22, 26, 1.4);
-    shopLight1.position.set(0, 4.4, -13.2);
-    homeGroup.add(shopLight1);
-    var shopLight2 = new THREE.PointLight(0xffb84a, 12, 16, 1.5);
-    shopLight2.position.set(4.5, 3.8, -17.0);
-    homeGroup.add(shopLight2);
+    var shopLight1 = _wFast ? { intensity: 0 } : new THREE.PointLight(0xffcb5c, 22, 26, 1.4);
+    if (!_wFast) {
+      shopLight1.position.set(0, 4.4, -13.2);
+      homeGroup.add(shopLight1);
+    }
+    var shopLight2 = { intensity: 0 };
 
     // Hydraulic Two-Post Lift tracks inside Oficina
     for (var rx = -1.15; rx <= 1.15; rx += 2.3) {
@@ -1674,9 +1673,11 @@
 
     // Posto Sol at (26, -11.5) inside North Pad A (x: 19..33.8, z: -21.5..-7)
     buildGasStationInto(homeGroup, staticColliders, 26, -11.5);
-    var postoLight = new THREE.PointLight(0xffe0a8, 20, 26, 1.4);
-    postoLight.position.set(26, 4.15, -11.2);
-    homeGroup.add(postoLight);
+    var postoLight = _wFast ? { intensity: 0 } : new THREE.PointLight(0xffe0a8, 20, 26, 1.4);
+    if (!_wFast) {
+      postoLight.position.set(26, 4.15, -11.2);
+      homeGroup.add(postoLight);
+    }
 
     // Home chunk South block POIs: Drive-in Garagem, Mercado, Banco Sol & Loja de Roupas!
     buildPoiBuildingInto(homeGroup, staticColliders, homePois, 'garagem', -6.5, 18.2, 8.8, 10.6, 3.8, Math.PI);
@@ -2145,8 +2146,8 @@
       if (cx !== lastCx || cz !== lastCz) {
         lastCx = cx;
         lastCz = cz;
-        var rad = lite ? 1 : 2;
-        if (x > 40) rad = Math.max(rad, 2); // Keep opposite island skyline visible across the bay!
+        var rad = (lite || _wFast) ? 1 : 2;
+        if (x > 130 && !_wFast) rad = Math.max(rad, 2); // Keep opposite island skyline visible across the bay on desktop!
         var keep = {};
         chunkQueue.length = 0;
         for (var ix = cx - rad; ix <= cx + rad; ix++) {
@@ -2797,15 +2798,17 @@
       asphaltMat.color.setRGB(dryTint * 0.96, dryTint * 0.98, dryTint * 1.04);
 
       wetMirrorMesh.visible = wetness > 0.015;
-      wetMirrorMat.uniforms.uWet.value = wetness;
-      wetMirrorMat.uniforms.uTime.value += dt;
-      wetMirrorMat.uniforms.uSkyZenith.value.copy(_cZ);
-      wetMirrorMat.uniforms.uSkyHorizon.value.copy(_cH);
-      wetMirrorMat.uniforms.uSunDir.value.copy(activeSunDir);
-      wetMirrorMat.uniforms.uMoonDir.value.copy(activeMoonDir);
-      wetMirrorMat.uniforms.uSunVis.value = sunVis;
-      wetMirrorMat.uniforms.uMoonVis.value = moonVis;
-      wetMirrorMat.uniforms.uNight.value = nightFactor;
+      if (wetMirrorMesh.visible) {
+        wetMirrorMat.uniforms.uWet.value = wetness;
+        wetMirrorMat.uniforms.uTime.value += dt;
+        wetMirrorMat.uniforms.uSkyZenith.value.copy(_cZ);
+        wetMirrorMat.uniforms.uSkyHorizon.value.copy(_cH);
+        wetMirrorMat.uniforms.uSunDir.value.copy(activeSunDir);
+        wetMirrorMat.uniforms.uMoonDir.value.copy(activeMoonDir);
+        wetMirrorMat.uniforms.uSunVis.value = sunVis;
+        wetMirrorMat.uniforms.uMoonVis.value = moonVis;
+        wetMirrorMat.uniforms.uNight.value = nightFactor;
+      }
 
       // Update animated coastal ocean shader with live sky/sun/moon/storm state
       oceanMat.uniforms.uTime.value += dt;
