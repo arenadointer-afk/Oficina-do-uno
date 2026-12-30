@@ -374,9 +374,15 @@
           var glassRegex = /glass|vidro|windshield|material\.002/i;
           var paintedCount = 0;
 
+          var isMobileUno = /Android|iPhone|iPad|iPod/i.test(navigator.userAgent) ||
+            (window.matchMedia && window.matchMedia('(pointer: coarse)').matches);
+          var isLowMidUno = isMobileUno && (
+            (navigator.deviceMemory && navigator.deviceMemory <= 5) ||
+            (navigator.hardwareConcurrency && navigator.hardwareConcurrency <= 6)
+          );
           model.traverse(function (child) {
             if (!child.isMesh) return;
-            child.castShadow = true;
+            child.castShadow = !isLowMidUno;
             child.receiveShadow = true;
             var mats = Array.isArray(child.material) ? child.material : [child.material];
             var nextMats = mats.map(function (mat) {

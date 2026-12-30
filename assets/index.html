@@ -694,9 +694,13 @@
   <div id="music-modal">
     <div id="music-card">
       <h2>♪ Músicas dos Carros de Som</h2>
-      <div class="set-note">Carregue músicas do celular. Elas tocam com som espacial 3D nos carros: <b>Gol GTI</b>, <b>Uno 1994</b>, <b>Carro de Som</b> e <b>Saveiro</b>.</div>
+      <div class="set-note">Adicione várias músicas do celular. No máximo <b>2 carros</b> tocam ao mesmo tempo (os mais perto), em <b>ordem aleatória</b>, para o jogo rodar leve!</div>
       <input id="music-file-input" type="file" accept="audio/*" multiple style="display:none;" />
       <button id="btn-music-upload" class="set-btn primary" type="button">+ Adicionar Músicas do Celular</button>
+      <div class="set-grid">
+        <button id="btn-music-shuffle" class="set-btn" type="button">Aleatório: ON</button>
+        <button id="btn-music-next" class="set-btn" type="button">⏭ Sortear Próxima</button>
+      </div>
       <div class="music-vol-row">
         <span>VOL</span>
         <input id="music-volume" type="range" min="0" max="100" value="90" />
@@ -897,7 +901,7 @@
     window.ShaderPass = ShaderPass;
     window.OutputPass = OutputPass;
 
-    const BUILD_TAG = 'v=28';
+    const BUILD_TAG = 'v=29';
     const scripts = [
       'textures.js',
       'audio.js',
@@ -940,7 +944,7 @@
 
     // Register Service Worker + in-app Android/iOS install prompt
     if ('serviceWorker' in navigator) {
-      navigator.serviceWorker.register('/sw.js?v=28').then((reg) => {
+      navigator.serviceWorker.register('/sw.js?v=29').then((reg) => {
         if (reg && reg.update) reg.update();
       }).catch((e) => {
         console.warn('[PWA] Falha ao registrar service worker:', e);

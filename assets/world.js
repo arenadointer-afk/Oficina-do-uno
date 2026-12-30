@@ -22,6 +22,7 @@
     var staticColliders = []; // Chunk (0,0) permanent landmarks
     var staticProps = [];     // Chunk (0,0) & coastal destructible poles/trees
     var activePropHits = [];  // Newly knocked/shaken props for sparks/sounds
+    var powerLineLinks = {};  // "cx,cz" -> { group, wires, disposables, lampA, lampB } for cross-chunk spans
     var zones = {
       shop: { x: 0, z: -13.5, r: 9.0 },
       pump: { x: 26, z: -9.5, r: 5.5 },
@@ -324,7 +325,11 @@
         return /swiftshader|llvmpipe|software/i.test(r);
       } catch (_e) { return true; }
     })();
-    var shadowMapRes = (isMobileGpu || isSwGpu) ? 1024 : 2048;
+    var isLowMidMobile = isMobileGpu && (
+      (navigator.deviceMemory && navigator.deviceMemory <= 5) ||
+      (navigator.hardwareConcurrency && navigator.hardwareConcurrency <= 6)
+    );
+    var shadowMapRes = isLowMidMobile ? 512 : ((isMobileGpu || isSwGpu) ? 1024 : 2048);
 
     var sun = new THREE.DirectionalLight(0xfff0d4, 2.35);
     sun.position.set(55, 42, -48);
@@ -459,8 +464,8 @@
     wetMirrorMesh.position.y = 0.009;
     scene.add(wetMirrorMesh);
 
-    // Lightweight Rain Streaks (1 draw call, 220 falling slanted drops around player)
-    var RAIN_COUNT = 220;
+    // Lightweight Rain Streaks (1 draw call, fewer drops on mobile to reduce vertex uploads)
+    var RAIN_COUNT = isMobileGpu ? 120 : 220;
     var rainPos = new Float32Array(RAIN_COUNT * 6);
     var rainSeeds = new Float32Array(RAIN_COUNT * 3);
     for (var ri = 0; ri < RAIN_COUNT; ri++) {
@@ -1311,7 +1316,7 @@
         card.position.set(0, 3.2 + (c % 2) * 0.4, 0);
         card.rotation.y = (c / 4) * Math.PI;
         card.rotation.x = c % 2 === 0 ? 0.18 : -0.18;
-        card.castShadow = true;
+        card.castShadow = !isMobileGpu && !isSwGpu;
         tg.add(card);
       }
       parent.add(tg);
@@ -1339,7 +1344,7 @@
         card.position.set(0, 2.95 + (c % 2) * 0.35, 0);
         card.rotation.y = (c / 4) * Math.PI;
         card.rotation.x = c % 2 === 0 ? 0.18 : -0.18;
-        card.castShadow = true;
+        card.castShadow = !isMobileGpu && !isSwGpu;
         tg.add(card);
       }
       var fMat = fruitMats[(fruitIdx || 0) % fruitMats.length];
@@ -1964,16 +1969,14 @@
       var lA1 = buildLampInto(g, cols, padAx - 18, padAz + 7.2, 0, props);
       var lA2 = buildLampInto(g, cols, padAx + 6,  padAz + 7.2, 0, props);
       var lA3 = buildLampInto(g, cols, padAx + 22, padAz + 7.2, 0, props);
-      addPowerLine(g, disposables, padAx - 18, padAz + 7.2, padAx + 6, padAz + 7.2, 5.75, lA1, lA2);
-      addPowerLine(g, disposables, padAx + 6, padAz + 7.2, padAx + 22, padAz + 7.2, 5.75, lA2, lA3);
-      addPowerLine(g, disposables, padAx + 22, padAz + 7.2, padAx + 46, padAz + 7.2, 5.75, lA3, null);
+      if (lA1 && lA2) addPowerLine(g, disposables, lA1.x, lA1.z, lA2.x, lA2.z, 5.75, lA1, lA2);
+      if (lA2 && lA3) addPowerLine(g, disposables, lA2.x, lA2.z, lA3.x, lA3.z, 5.75, lA2, lA3);
 
       var lB1 = buildLampInto(g, cols, padAx - 18, padBz - 7.2, Math.PI, props);
       var lB2 = buildLampInto(g, cols, padAx + 6,  padBz - 7.2, Math.PI, props);
       var lB3 = buildLampInto(g, cols, padAx + 22, padBz - 7.2, Math.PI, props);
-      addPowerLine(g, disposables, padAx - 18, padBz - 7.2, padAx + 6, padBz - 7.2, 5.75, lB1, lB2);
-      addPowerLine(g, disposables, padAx + 6, padBz - 7.2, padAx + 22, padBz - 7.2, 5.75, lB2, lB3);
-      addPowerLine(g, disposables, padAx + 22, padBz - 7.2, padAx + 46, padBz - 7.2, 5.75, lB3, null);
+      if (lB1 && lB2) addPowerLine(g, disposables, lB1.x, lB1.z, lB2.x, lB2.z, 5.75, lB1, lB2);
+      if (lB2 && lB3) addPowerLine(g, disposables, lB2.x, lB2.z, lB3.x, lB3.z, 5.75, lB2, lB3);
 
       if (cx !== 0 || cz !== 0) {
         var r = hash2(cx, cz);
@@ -2038,7 +2041,12 @@
       }
 
       scene.add(g);
-      return { group: g, cols: cols, props: props, cx: cx, cz: cz, pumpPos: pumpPos, airPos: airPos, pois: pois, ramps: ramps, homes: homes, disposables: disposables };
+      return {
+        group: g, cols: cols, props: props, cx: cx, cz: cz,
+        pumpPos: pumpPos, airPos: airPos, pois: pois, ramps: ramps, homes: homes,
+        disposables: disposables,
+        lA1: lA1, lA3: lA3, lB1: lB1, lB3: lB3,
+      };
     }
 
     function rebuildChunkCaches() {
@@ -2061,6 +2069,67 @@
         if (ch.airPos) extraAirs.push(ch.airPos);
         if (ch.homes) {
           for (var j = 0; j < ch.homes.length; j++) activeHomes.push(ch.homes[j]);
+        }
+      }
+      syncPowerLineLinks();
+    }
+
+    function detachWireFromLamp(lamp, rec) {
+      if (!lamp || !lamp.wires) return;
+      for (var i = lamp.wires.length - 1; i >= 0; i--) {
+        if (lamp.wires[i].rec === rec) lamp.wires.splice(i, 1);
+      }
+    }
+
+    // Connect power lines across adjacent land chunks ONLY when BOTH endpoint poles are loaded!
+    // Prevents any wire from ever dangling in mid-air or stretching over the beach.
+    function syncPowerLineLinks() {
+      for (var lk in powerLineLinks) {
+        if (!Object.prototype.hasOwnProperty.call(powerLineLinks, lk)) continue;
+        var entry = powerLineLinks[lk];
+        var stillValid = chunks[entry.keyA] && chunks[entry.keyB] &&
+          chunks[entry.keyA] === entry.chA && chunks[entry.keyB] === entry.chB;
+        if (!stillValid) {
+          scene.remove(entry.group);
+          for (var wi = 0; wi < entry.recs.length; wi++) {
+            var item = entry.recs[wi];
+            detachWireFromLamp(item.a, item.rec);
+            detachWireFromLamp(item.b, item.rec);
+          }
+          for (var di = 0; di < entry.disposables.length; di++) {
+            entry.disposables[di].dispose();
+          }
+          delete powerLineLinks[lk];
+        }
+      }
+
+      for (var ck in chunks) {
+        if (!Object.prototype.hasOwnProperty.call(chunks, ck)) continue;
+        var chA = chunks[ck];
+        var nextCx = chA.cx + 1;
+        if (!isLandChunk(nextCx, chA.cz)) continue;
+        var keyB = nextCx + ',' + chA.cz;
+        var chB = chunks[keyB];
+        if (!chB || powerLineLinks[ck]) continue;
+
+        var linkGroup = new THREE.Group();
+        var linkDisposables = [];
+        var linkRecs = [];
+        if (chA.lA3 && chB.lA1) {
+          var recA = addPowerLine(linkGroup, linkDisposables, chA.lA3.x, chA.lA3.z, chB.lA1.x, chB.lA1.z, 5.75, chA.lA3, chB.lA1);
+          if (chA.lA3.broken) { recA.endADown = true; recA.dropA = 0.99; updateWireRec(recA, 1); }
+          if (chB.lA1.broken) { recA.endBDown = true; recA.dropB = 0.99; updateWireRec(recA, 1); }
+          linkRecs.push({ a: chA.lA3, b: chB.lA1, rec: recA });
+        }
+        if (chA.lB3 && chB.lB1) {
+          var recB = addPowerLine(linkGroup, linkDisposables, chA.lB3.x, chA.lB3.z, chB.lB1.x, chB.lB1.z, 5.75, chA.lB3, chB.lB1);
+          if (chA.lB3.broken) { recB.endADown = true; recB.dropA = 0.99; updateWireRec(recB, 1); }
+          if (chB.lB1.broken) { recB.endBDown = true; recB.dropB = 0.99; updateWireRec(recB, 1); }
+          linkRecs.push({ a: chA.lB3, b: chB.lB1, rec: recB });
+        }
+        if (linkRecs.length > 0) {
+          scene.add(linkGroup);
+          powerLineLinks[ck] = { keyA: ck, keyB: keyB, chA: chA, chB: chB, group: linkGroup, recs: linkRecs, disposables: linkDisposables };
         }
       }
     }

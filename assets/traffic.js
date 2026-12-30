@@ -357,19 +357,27 @@
       };
     }
 
+    var isMobileTraffic = /Android|iPhone|iPad|iPod/i.test(navigator.userAgent) ||
+      (window.matchMedia && window.matchMedia('(pointer: coarse)').matches);
+    var isLowMidTraffic = isMobileTraffic && (
+      (navigator.deviceMemory && navigator.deviceMemory <= 5) ||
+      (navigator.hardwareConcurrency && navigator.hardwareConcurrency <= 6)
+    );
+
     function loadSoundCarGlb(spec, bodyGrp, fallbackMeshes, fallbackWheels, cabinGroup) {
       if (!window.GLTFLoader) return;
-      var loader = new window.GLTFLoader();
-      loader.load(
-        spec.glbUrl,
-        function (gltf) {
-          var model = gltf.scene || (gltf.scenes && gltf.scenes[0]);
-          if (!model) return;
-          var glassRx = /glass|vidro|windshield|window/i;
-          model.traverse(function (ch) {
-            if (!ch.isMesh) return;
-            ch.castShadow = true;
-            ch.receiveShadow = true;
+      function doLoad() {
+        var loader = new window.GLTFLoader();
+        loader.load(
+          spec.glbUrl,
+          function (gltf) {
+            var model = gltf.scene || (gltf.scenes && gltf.scenes[0]);
+            if (!model) return;
+            var glassRx = /glass|vidro|windshield|window/i;
+            model.traverse(function (ch) {
+              if (!ch.isMesh) return;
+              ch.castShadow = !isLowMidTraffic;
+              ch.receiveShadow = !isLowMidTraffic;
             var mats = Array.isArray(ch.material) ? ch.material : [ch.material];
             var next = mats.map(function (m) {
               if (!m) return m;
@@ -423,10 +431,21 @@
           console.log("[SoundCar GLB] Carregado:", spec.soundName);
         },
         undefined,
-        function (err) {
-          console.warn("[SoundCar GLB] Fallback procedural para", spec.soundName, err);
-        }
-      );
+          function (err) {
+            console.warn("[SoundCar GLB] Fallback procedural para", spec.soundName, err);
+          }
+        );
+      }
+      if (typeof fetch === 'function') {
+        fetch(spec.glbUrl, { method: 'HEAD' }).then(function (res) {
+          if (!res || !res.ok) return;
+          var ct = (res.headers && res.headers.get('content-type')) || '';
+          if (/text\/html/i.test(ct)) return;
+          doLoad();
+        }).catch(function () {});
+      } else {
+        doLoad();
+      }
     }
 
     function makeSoundCar(spec) {
@@ -2667,8 +2686,8 @@
       }
 
       var closestPoliceD = 999;
-      var vehLodSq = 38 * 38;
-      var pedLodSq = 32 * 32;
+      var vehLodSq = isLowMidTraffic ? (22 * 22) : (isMobileTraffic ? (28 * 28) : (38 * 38));
+      var pedLodSq = isLowMidTraffic ? (16 * 16) : (isMobileTraffic ? (22 * 22) : (32 * 32));
       for (var i = 0; i < vehicles.length; i++) {
         var v = vehicles[i];
         if (v.playerDriven) continue;

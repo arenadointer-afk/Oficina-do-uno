@@ -23,10 +23,23 @@
   })();
 
   var isMobile = /Android|iPhone|iPad|iPod/i.test(navigator.userAgent) || window.matchMedia('(pointer: coarse)').matches;
+  var isLowMidMobile = isMobile && (
+    (navigator.deviceMemory && navigator.deviceMemory <= 5) ||
+    (navigator.hardwareConcurrency && navigator.hardwareConcurrency <= 6)
+  );
   var liteMode = isSoftwareGl;
+  var shadowFrameCounter = 0;
+
+  function getTargetPixelRatio() {
+    if (isSoftwareGl || liteMode || isLowMidMobile) return 1;
+    return Math.min(window.devicePixelRatio || 1, isMobile ? 1.25 : 2);
+  }
 
   // === Renderer — ACESFilmicToneMapping + Exposure 0.90 ===
-  var renderer = new THREE.WebGLRenderer({ antialias: !isSoftwareGl, powerPreference: 'high-performance' });
+  var renderer = new THREE.WebGLRenderer({
+    antialias: !isSoftwareGl && !isLowMidMobile,
+    powerPreference: 'high-performance',
+  });
   if ('outputColorSpace' in renderer && 'SRGBColorSpace' in THREE) {
     renderer.outputColorSpace = THREE.SRGBColorSpace;
   } else if ('outputEncoding' in renderer && 'sRGBEncoding' in THREE) {
@@ -36,25 +49,29 @@
   renderer.toneMappingExposure = 0.90;
   renderer.shadowMap.enabled = !isSoftwareGl;
   renderer.shadowMap.type = THREE.PCFShadowMap || THREE.PCFSoftShadowMap;
-  renderer.setPixelRatio(isSoftwareGl ? 1 : Math.min(window.devicePixelRatio || 1, isMobile ? 1.5 : 2));
+  if (isMobile) {
+    renderer.shadowMap.autoUpdate = false;
+    renderer.shadowMap.needsUpdate = true;
+  }
+  renderer.setPixelRatio(getTargetPixelRatio());
   renderer.setSize(window.innerWidth, window.innerHeight);
   $('canvas-host').appendChild(renderer.domElement);
 
   var scene = new THREE.Scene();
-  var camera = new THREE.PerspectiveCamera(60, window.innerWidth / window.innerHeight, 0.2, 320);
+  var camera = new THREE.PerspectiveCamera(60, window.innerWidth / window.innerHeight, 0.2, isMobile ? 230 : 320);
 
   // Build Textures, FX Pool, World, Living Traffic/NPCs, Fiat Uno-S & Mechanic
-  var maxAniso = isSoftwareGl ? 1 : Math.min(8, renderer.capabilities.getMaxAnisotropy() || 1);
+  var maxAniso = isSoftwareGl ? 1 : Math.min(isMobile ? 2 : 8, renderer.capabilities.getMaxAnisotropy() || 1);
   var tex = window.UnoTex.createAll(maxAniso);
   var sound = window.UnoSound;
   var fx = window.createEffects(scene, tex);
   var world = window.buildWorld(scene, renderer, tex);
   var traffic = window.createTrafficSystem(scene, tex);
 
-  // === Lightweight HDR Post-Processing (Skipped on Software GL / Lite Mode) ===
+  // === Lightweight HDR Post-Processing (Desktop GPU only — skipped on Mobile & Software GL for smooth FPS/RAM) ===
   var composer = null;
   var bloomPass = null;
-  if (!isSoftwareGl && window.EffectComposer && window.RenderPass && window.UnrealBloomPass && window.ShaderPass && window.OutputPass) {
+  if (!isMobile && !isSoftwareGl && window.EffectComposer && window.RenderPass && window.UnrealBloomPass && window.ShaderPass && window.OutputPass) {
     try {
       var cw = window.innerWidth, ch = window.innerHeight;
       composer = new window.EffectComposer(renderer);
@@ -344,6 +361,8 @@
   var musicModal = $("music-modal");
   var btnCloseMusic = $("btn-close-music");
   var btnMusicUpload = $("btn-music-upload");
+  var btnMusicShuffle = $("btn-music-shuffle");
+  var btnMusicNext = $("btn-music-next");
   var musicFileInput = $("music-file-input");
   var musicListEl = $("music-list");
   var btnMusicClear = $("btn-music-clear");
@@ -406,10 +425,17 @@
       mech.setWeapon((!driving && !doorSeq && !playerDead) ? weapons.equipped : null);
     }
   }
-  // === Custom Uploaded Music & 3D Proximity Spatial Audio Engine for the 4 Sound Cars ===
-  var musicTracks = []; // [{ id, name, url, blob }]
+  // === Custom Uploaded Music & 2-Slot 3D Spatial Audio Engine (Max 2 Sound Cars Simultaneously + Random Shuffle) ===
+  var MAX_ACTIVE_SOUND_CARS = 2;
+  var musicTracks = []; // [{ id, name, url }] (blob saved only to IndexedDB to save mobile RAM)
   var musicVolume = 0.90;
-  var carAudioSlots = {}; // soundId -> { el, src, gain, pan, filter, analyser, data, trackId, ready }
+  var musicShuffle = true;
+  var shuffleBag = [];
+  var seqCursor = 0;
+  var audioPool = []; // Fixed pool of at most 2 reusable <audio> elements
+  var soundAudioTimer = 0;
+  var lastMusicNowText = "";
+  var lastMusicStatusText = "";
   var musicDb = null;
 
   function openMusicDB(cb) {
@@ -432,11 +458,11 @@
     }
   }
 
-  function saveTrackToDB(track) {
-    if (!musicDb || !track.blob) return;
+  function saveTrackBlobToDB(id, name, blob) {
+    if (!musicDb || !blob) return;
     try {
       var tx = musicDb.transaction("tracks", "readwrite");
-      tx.objectStore("tracks").put({ id: track.id, name: track.name, blob: track.blob });
+      tx.objectStore("tracks").put({ id: id, name: name, blob: blob });
     } catch (_e) {}
   }
 
@@ -456,41 +482,112 @@
     } catch (_e) {}
   }
 
-  function loadTracksFromDB() {
-    openMusicDB(function (db) {
-      if (!db) return;
-      try {
-        var tx = db.transaction("tracks", "readonly");
-        var req = tx.objectStore("tracks").getAll();
-        req.onsuccess = function () {
-          var rows = req.result || [];
-          for (var i = 0; i < rows.length; i++) {
-            var r = rows[i];
-            if (!r || !r.blob) continue;
-            musicTracks.push({
-              id: r.id,
-              name: r.name || "Música",
-              blob: r.blob,
-              url: URL.createObjectURL(r.blob),
-            });
-          }
-          renderMusicList();
-          assignTracksToCars();
-        };
-      } catch (_e) {}
-    });
+  function refillShuffleBag() {
+    shuffleBag.length = 0;
+    for (var i = 0; i < musicTracks.length; i++) shuffleBag.push(musicTracks[i].id);
+    for (var j = shuffleBag.length - 1; j > 0; j--) {
+      var k = Math.floor(Math.random() * (j + 1));
+      var tmp = shuffleBag[j];
+      shuffleBag[j] = shuffleBag[k];
+      shuffleBag[k] = tmp;
+    }
   }
 
-  function ensureCarSlot(soundId) {
-    if (carAudioSlots[soundId]) return carAudioSlots[soundId];
-    var el = document.createElement("audio");
-    el.loop = true;
-    el.preload = "auto";
-    el.crossOrigin = "anonymous";
-    el.volume = 0;
-    var slot = { el: el, src: null, gain: null, pan: null, filter: null, analyser: null, data: null, trackId: null, usedWebAudio: false };
-    carAudioSlots[soundId] = slot;
-    return slot;
+  function findTrackById(id) {
+    if (!id) return null;
+    for (var i = 0; i < musicTracks.length; i++) {
+      if (musicTracks[i].id === id) return musicTracks[i];
+    }
+    return null;
+  }
+
+  function pickNextTrack(excludeIds) {
+    if (musicTracks.length === 0) return null;
+    if (musicTracks.length === 1) return musicTracks[0];
+    var excl = excludeIds || [];
+    if (!musicShuffle) {
+      for (var s = 0; s < musicTracks.length; s++) {
+        var cand = musicTracks[seqCursor % musicTracks.length];
+        seqCursor = (seqCursor + 1) % musicTracks.length;
+        if (excl.indexOf(cand.id) < 0) return cand;
+      }
+      return musicTracks[0];
+    }
+    if (shuffleBag.length === 0) refillShuffleBag();
+    for (var i = shuffleBag.length - 1; i >= 0; i--) {
+      var id = shuffleBag[i];
+      if (excl.indexOf(id) < 0) {
+        var found = findTrackById(id);
+        shuffleBag.splice(i, 1);
+        if (found) return found;
+      } else if (!findTrackById(id)) {
+        shuffleBag.splice(i, 1);
+      }
+    }
+    // Fallback: pick any random track not currently excluded
+    var pool = [];
+    for (var t = 0; t < musicTracks.length; t++) {
+      if (excl.indexOf(musicTracks[t].id) < 0) pool.push(musicTracks[t]);
+    }
+    if (pool.length === 0) pool = musicTracks;
+    return pool[Math.floor(Math.random() * pool.length)];
+  }
+
+  function getActiveOtherTrackIds(exceptSlot) {
+    var out = [];
+    for (var i = 0; i < audioPool.length; i++) {
+      var sl = audioPool[i];
+      if (sl !== exceptSlot && sl.trackId) out.push(sl.trackId);
+    }
+    return out;
+  }
+
+  function assignRandomTrackToSlot(slot, allowSameFallback) {
+    if (musicTracks.length === 0) {
+      slot.el.pause();
+      slot.el.removeAttribute("src");
+      slot.trackId = null;
+      slot.trackName = "";
+      if (slot.gain && sound.ctx) slot.gain.gain.value = 0;
+      else slot.el.volume = 0;
+      return null;
+    }
+    var excl = getActiveOtherTrackIds(slot);
+    if (slot.trackId && musicTracks.length > 1) excl.push(slot.trackId);
+    var tr = pickNextTrack(excl);
+    if (!tr && allowSameFallback) tr = pickNextTrack([]);
+    if (!tr) return null;
+    slot.trackId = tr.id;
+    slot.trackName = tr.name;
+    slot.el.src = tr.url;
+    slot.el.load();
+    return tr;
+  }
+
+  function initAudioPool() {
+    if (audioPool.length > 0) return;
+    for (var i = 0; i < MAX_ACTIVE_SOUND_CARS; i++) {
+      (function () {
+        var el = document.createElement("audio");
+        el.loop = false;
+        el.preload = "metadata";
+        el.crossOrigin = "anonymous";
+        el.volume = 0;
+        var slot = {
+          el: el, src: null, gain: null, pan: null, filter: null,
+          analyser: null, data: null, trackId: null, trackName: "",
+          carSoundId: null, usedWebAudio: false,
+        };
+        el.addEventListener("ended", function () {
+          if (musicTracks.length === 0) return;
+          var tr = assignRandomTrackToSlot(slot, true);
+          if (tr && slot.carSoundId && started && !sound.muted) {
+            el.play().catch(function () {});
+          }
+        });
+        audioPool.push(slot);
+      })();
+    }
   }
 
   function wireSlotWebAudio(slot) {
@@ -533,26 +630,61 @@
     }
   }
 
-  function assignTracksToCars() {
-    var cars = traffic.getSoundCars ? traffic.getSoundCars() : [];
-    for (var i = 0; i < cars.length; i++) {
-      var c = cars[i];
-      var slot = ensureCarSlot(c.soundId);
-      if (musicTracks.length === 0) {
-        slot.el.pause();
-        slot.el.removeAttribute("src");
-        slot.trackId = null;
-        if (slot.gain) slot.gain.gain.value = 0;
-        else slot.el.volume = 0;
-        continue;
+  function silenceSlot(slot, shouldPause) {
+    if (slot.usedWebAudio && slot.gain && sound.ctx) {
+      slot.gain.gain.setTargetAtTime(0, sound.ctx.currentTime, 0.08);
+    } else {
+      slot.el.volume = 0;
+    }
+    if (shouldPause && !slot.el.paused) {
+      slot.el.pause();
+    }
+  }
+
+  function assignTracksToCars(forceNewRandom) {
+    initAudioPool();
+    shuffleBag.length = 0;
+    if (musicTracks.length === 0) {
+      for (var i = 0; i < audioPool.length; i++) {
+        audioPool[i].carSoundId = null;
+        assignRandomTrackToSlot(audioPool[i], false);
       }
-      var tr = musicTracks[i % musicTracks.length];
-      if (slot.trackId !== tr.id) {
-        slot.trackId = tr.id;
-        slot.el.src = tr.url;
-        slot.el.load();
+      return;
+    }
+    for (var p = 0; p < audioPool.length; p++) {
+      var slot = audioPool[p];
+      var stillExists = slot.trackId && !!findTrackById(slot.trackId);
+      if (forceNewRandom || !stillExists) {
+        assignRandomTrackToSlot(slot, true);
+        if (slot.carSoundId && started && !sound.muted) {
+          slot.el.play().catch(function () {});
+        }
       }
     }
+  }
+
+  function loadTracksFromDB() {
+    openMusicDB(function (db) {
+      if (!db) return;
+      try {
+        var tx = db.transaction("tracks", "readonly");
+        var req = tx.objectStore("tracks").getAll();
+        req.onsuccess = function () {
+          var rows = req.result || [];
+          for (var i = 0; i < rows.length; i++) {
+            var r = rows[i];
+            if (!r || !r.blob) continue;
+            musicTracks.push({
+              id: r.id,
+              name: r.name || "Música",
+              url: URL.createObjectURL(r.blob),
+            });
+          }
+          renderMusicList();
+          assignTracksToCars(true);
+        };
+      } catch (_e) {}
+    });
   }
 
   function renderMusicList() {
@@ -562,7 +694,7 @@
       var empty = document.createElement("div");
       empty.className = "set-note";
       empty.style.padding = "8px 4px";
-      empty.textContent = "Nenhuma música carregada ainda. Toque acima para enviar MP3/M4A/WAV do celular!";
+      empty.textContent = "Nenhuma música carregada ainda. Toque acima para adicionar MP3/M4A/WAV do celular!";
       musicListEl.appendChild(empty);
       return;
     }
@@ -583,7 +715,7 @@
           try { URL.revokeObjectURL(tr.url); } catch (_e) {}
           deleteTrackFromDB(tr.id);
           renderMusicList();
-          assignTracksToCars();
+          assignTracksToCars(false);
         });
         row.appendChild(nm);
         row.appendChild(del);
@@ -600,64 +732,143 @@
       var f = fileList[i];
       if (!f) continue;
       var cleanName = String(f.name || "Música").replace(/\.[^/.]+$/, "");
-      var track = {
-        id: "trk_" + Date.now() + "_" + i + "_" + Math.floor(Math.random() * 9999),
+      var id = "trk_" + Date.now() + "_" + i + "_" + Math.floor(Math.random() * 9999);
+      musicTracks.push({
+        id: id,
         name: cleanName,
-        blob: f,
         url: URL.createObjectURL(f),
-      };
-      musicTracks.push(track);
-      saveTrackToDB(track);
+      });
+      saveTrackBlobToDB(id, cleanName, f);
       added++;
     }
     if (added > 0) {
       renderMusicList();
-      assignTracksToCars();
-      showMsg(added + (added === 1 ? " música adicionada" : " músicas adicionadas") + " aos carros de som!", 2.8);
+      assignTracksToCars(true);
+      showMsg(added + (added === 1 ? " música adicionada" : " músicas adicionadas") + " (modo aleatório, máx. 2 carros)!", 2.8);
       if (sound.playBuy) sound.playBuy();
     }
   }
 
-  function updateSoundCarsAudio(focus) {
+  function setMusicNowText(txt) {
+    if (!musicNowEl || txt === lastMusicNowText) return;
+    lastMusicNowText = txt;
+    if (txt) {
+      musicNowEl.style.display = "block";
+      musicNowEl.textContent = txt;
+    } else {
+      musicNowEl.style.display = "none";
+    }
+  }
+
+  function setMusicStatusText(txt) {
+    if (!musicLiveStatus || txt === lastMusicStatusText) return;
+    lastMusicStatusText = txt;
+    musicLiveStatus.textContent = txt;
+  }
+
+  function updateSoundCarsAudio(focus, dt) {
+    // Throttle audio & DOM polling to ~10 Hz to avoid wasting CPU on mid-range phones!
+    soundAudioTimer -= (dt || 0.016);
+    if (soundAudioTimer > 0) return;
+    soundAudioTimer = 0.1;
+
+    initAudioPool();
     var cars = traffic.getSoundCars ? traffic.getSoundCars() : [];
     var MAX_DIST = 48.0;
     var FULL_DIST = 5.5;
-    var closestD = 999;
-    var closestCar = null;
+
+    if (musicTracks.length === 0 || !started || sound.muted || cars.length === 0) {
+      for (var si = 0; si < audioPool.length; si++) {
+        silenceSlot(audioPool[si], true);
+      }
+      if (traffic.setMusicBeat) traffic.setMusicBeat(0, false);
+      setMusicNowText("");
+      if (musicTracks.length === 0) {
+        setMusicStatusText("Envie músicas para tocar aleatoriamente (máx. 2 carros ao mesmo tempo).");
+      } else if (sound.muted) {
+        setMusicStatusText("Som silenciado.");
+      }
+      return;
+    }
+
+    // Measure distance to every sound car and keep ONLY the closest 2!
+    var ranked = [];
+    for (var i = 0; i < cars.length; i++) {
+      var c = cars[i];
+      var dx = c.x - focus.x;
+      var dz = c.z - focus.z;
+      ranked.push({ car: c, dx: dx, dz: dz, d: Math.hypot(dx, dz) });
+    }
+    ranked.sort(function (a, b) { return a.d - b.d; });
+
+    var closestItem = ranked[0] || null;
+    var activeItems = [];
+    for (var r = 0; r < ranked.length && activeItems.length < MAX_ACTIVE_SOUND_CARS; r++) {
+      if (ranked[r].d < MAX_DIST) activeItems.push(ranked[r]);
+    }
+
+    // Preserve car -> slot mapping for cars still in top 2 (prevents song skipping/restarting!)
+    var assignedByCar = {};
+    var usedSlots = {};
+    for (var a = 0; a < activeItems.length; a++) {
+      var cid = activeItems[a].car.soundId;
+      for (var p = 0; p < audioPool.length; p++) {
+        if (!usedSlots[p] && audioPool[p].carSoundId === cid) {
+          assignedByCar[cid] = audioPool[p];
+          usedSlots[p] = true;
+          break;
+        }
+      }
+    }
+    // Bind newly-entering nearby cars to free slots from the 2-slot pool
+    for (var a2 = 0; a2 < activeItems.length; a2++) {
+      var cid2 = activeItems[a2].car.soundId;
+      if (assignedByCar[cid2]) continue;
+      for (var p2 = 0; p2 < audioPool.length; p2++) {
+        if (!usedSlots[p2]) {
+          var sl = audioPool[p2];
+          sl.carSoundId = cid2;
+          if (!sl.trackId || !findTrackById(sl.trackId)) {
+            assignRandomTrackToSlot(sl, true);
+          }
+          assignedByCar[cid2] = sl;
+          usedSlots[p2] = true;
+          break;
+        }
+      }
+    }
+    // Release & pause any unused slots
+    for (var p3 = 0; p3 < audioPool.length; p3++) {
+      if (!usedSlots[p3]) {
+        audioPool[p3].carSoundId = null;
+        silenceSlot(audioPool[p3], true);
+      }
+    }
+
+    var rightX = Math.cos(camYaw);
+    var rightZ = -Math.sin(camYaw);
     var closestVol = 0;
     var bestBeat = 0;
     var anyAudible = false;
+    var activeTrackName = "";
 
-    // Camera right vector for crisp stereo left/right panning as cars drive past!
-    var rightX = Math.cos(camYaw);
-    var rightZ = -Math.sin(camYaw);
-
-    for (var i = 0; i < cars.length; i++) {
-      var c = cars[i];
-      var slot = ensureCarSlot(c.soundId);
-      var dx = c.x - focus.x;
-      var dz = c.z - focus.z;
-      var d = Math.hypot(dx, dz);
-      if (d < closestD) { closestD = d; closestCar = c; }
-
-      if (musicTracks.length === 0 || !started || sound.muted) {
-        if (slot.usedWebAudio && slot.gain && sound.ctx) {
-          slot.gain.gain.setTargetAtTime(0, sound.ctx.currentTime, 0.08);
-        } else {
-          slot.el.volume = 0;
-        }
-        continue;
-      }
-
+    for (var k = 0; k < activeItems.length; k++) {
+      var item = activeItems[k];
+      var slot = assignedByCar[item.car.soundId];
+      if (!slot) continue;
       if (sound.ready) wireSlotWebAudio(slot);
 
+      var d = item.d;
       var t = d <= FULL_DIST ? 1.0 : d >= MAX_DIST ? 0.0 : Math.pow(1 - (d - FULL_DIST) / (MAX_DIST - FULL_DIST), 1.85);
       var vol = t * musicVolume;
-      if (vol > closestVol) closestVol = vol;
+      if (k === 0) {
+        closestVol = vol;
+        activeTrackName = slot.trackName || "";
+      }
 
-      if (t > 0.01) {
+      if (t > 0.01 && slot.trackId) {
         anyAudible = true;
-        if (slot.el.paused && slot.trackId) {
+        if (slot.el.paused) {
           slot.el.play().catch(function () {});
         }
         if (slot.usedWebAudio && slot.gain && sound.ctx) {
@@ -667,7 +878,7 @@
             slot.filter.frequency.setTargetAtTime(850 + t * 13500, nowT, 0.08);
           }
           if (slot.pan) {
-            var pDot = d > 0.5 ? (dx * rightX + dz * rightZ) / d : 0;
+            var pDot = d > 0.5 ? (item.dx * rightX + item.dz * rightZ) / d : 0;
             slot.pan.pan.setTargetAtTime(Math.max(-0.9, Math.min(0.9, pDot)), nowT, 0.06);
           }
           if (slot.analyser && slot.data) {
@@ -681,14 +892,7 @@
           slot.el.volume = Math.max(0, Math.min(1, vol));
         }
       } else {
-        if (slot.usedWebAudio && slot.gain && sound.ctx) {
-          slot.gain.gain.setTargetAtTime(0, sound.ctx.currentTime, 0.08);
-        } else {
-          slot.el.volume = 0;
-        }
-        if (!slot.el.paused && d > MAX_DIST + 8) {
-          slot.el.pause();
-        }
+        silenceSlot(slot, false);
       }
     }
 
@@ -696,23 +900,22 @@
       traffic.setMusicBeat(bestBeat, anyAudible);
     }
 
-    if (musicNowEl) {
-      if (started && anyAudible && closestCar && musicTracks.length > 0 && closestD < MAX_DIST) {
-        var trObj = musicTracks[closestCar.trackIndex % musicTracks.length];
-        musicNowEl.style.display = "block";
-        musicNowEl.textContent = "♪ " + closestCar.soundName + " · " + (trObj ? trObj.name : "");
-      } else {
-        musicNowEl.style.display = "none";
-      }
+    if (anyAudible && closestItem && closestItem.d < MAX_DIST) {
+      setMusicNowText("♪ " + closestItem.car.soundName + (activeTrackName ? " · " + activeTrackName : ""));
+    } else {
+      setMusicNowText("");
     }
-    if (musicLiveStatus) {
-      if (musicTracks.length === 0) {
-        musicLiveStatus.textContent = "Envie músicas para tocar nos 4 carros de som.";
-      } else if (closestCar && closestD < MAX_DIST) {
-        musicLiveStatus.textContent = closestCar.soundName + " a " + Math.round(closestD) + "m (som " + Math.round(closestVol * 100) + "%)";
-      } else if (closestCar) {
-        musicLiveStatus.textContent = "Carro de som mais perto: " + closestCar.soundName + " (" + Math.round(closestD) + "m)";
-      }
+
+    if (closestItem && closestItem.d < MAX_DIST) {
+      setMusicStatusText(
+        "Tocando " + activeItems.length + "/2 · " + closestItem.car.soundName +
+        " (" + Math.round(closestItem.d) + "m, " + Math.round(closestVol * 100) + "%)"
+      );
+    } else if (closestItem) {
+      setMusicStatusText(
+        musicTracks.length + (musicTracks.length === 1 ? " música na lista" : " músicas na lista") +
+        " · Carro mais perto: " + closestItem.car.soundName + " (" + Math.round(closestItem.d) + "m)"
+      );
     }
   }
 
@@ -834,7 +1037,8 @@
         if (typeof d.prefs.liteMode === 'boolean' && !isSoftwareGl) {
           liteMode = d.prefs.liteMode;
           renderer.shadowMap.enabled = !liteMode && !isSoftwareGl;
-          renderer.setPixelRatio(liteMode ? 1 : Math.min(window.devicePixelRatio || 1, isMobile ? 1.5 : 2));
+          if (renderer.shadowMap.enabled) renderer.shadowMap.needsUpdate = true;
+          renderer.setPixelRatio(getTargetPixelRatio());
           if (btnQuality) btnQuality.textContent = liteMode ? 'Gráf: Leve' : 'Gráf: Alto';
         }
       }
@@ -2655,7 +2859,8 @@
   function handleToggleQuality() {
     liteMode = !liteMode;
     renderer.shadowMap.enabled = !liteMode && !isSoftwareGl;
-    renderer.setPixelRatio(liteMode ? 1 : Math.min(window.devicePixelRatio || 1, isMobile ? 1.5 : 2));
+    if (renderer.shadowMap.enabled) renderer.shadowMap.needsUpdate = true;
+    renderer.setPixelRatio(getTargetPixelRatio());
     btnQuality.textContent = liteMode ? 'Gráf: Leve' : 'Gráf: Alto';
     showMsg(liteMode ? 'Modo desempenho leve ativado.' : 'Sombras suaves e faróis ativados.', 2.0);
     saveGame(true);
@@ -2690,15 +2895,37 @@
       addUploadedMusicFiles(musicFileInput.files);
     });
   }
+  if (btnMusicShuffle) {
+    btnMusicShuffle.addEventListener("click", function () {
+      musicShuffle = !musicShuffle;
+      shuffleBag.length = 0;
+      btnMusicShuffle.textContent = musicShuffle ? "Aleatório: ON" : "Aleatório: OFF";
+      showMsg(musicShuffle ? "Músicas em ordem aleatória." : "Músicas em ordem da lista.", 1.8);
+    });
+  }
+  if (btnMusicNext) {
+    btnMusicNext.addEventListener("click", function () {
+      sound.unlock();
+      if (musicTracks.length === 0) {
+        showMsg("Adicione músicas primeiro!", 1.8);
+        return;
+      }
+      assignTracksToCars(true);
+      soundAudioTimer = 0;
+      showMsg("Nova música sorteada para os carros de som!", 1.8);
+    });
+  }
   if (btnMusicClear) {
     btnMusicClear.addEventListener("click", function () {
       for (var i = 0; i < musicTracks.length; i++) {
         try { URL.revokeObjectURL(musicTracks[i].url); } catch (_e) {}
       }
       musicTracks.length = 0;
+      shuffleBag.length = 0;
       clearTracksDB();
       renderMusicList();
-      assignTracksToCars();
+      assignTracksToCars(true);
+      soundAudioTimer = 0;
       showMsg("Lista de músicas limpa.", 1.8);
     });
   }
@@ -3314,7 +3541,7 @@
         isSwimNow ? 0xe0f2fe : 0x67e8f9, 0.16, 0.52, 0.34, 0.68
       );
     }
-    updateSoundCarsAudio(focus);
+    updateSoundCarsAudio(focus, dt);
     // Subtle water mist spray behind tires when driving fast in the rain
     if (driving && !liteMode && world.getWetness && world.getWetness() > 0.35 && Math.abs(focusSpeed) > 6.0 && Math.random() < 0.45) {
       var backX = focus.x + Math.sin(focusYaw) * 1.65;
@@ -3514,6 +3741,13 @@
     var sunsetBoost = (nfExp > 0.12 && nfExp < 0.68) ? Math.sin(((nfExp - 0.12) / 0.56) * Math.PI) * 0.065 : 0;
     var targetExp = 0.92 + nfExp * 0.22 + sunsetBoost;
     renderer.toneMappingExposure += (targetExp - renderer.toneMappingExposure) * Math.min(1, dt * 1.4);
+
+    // Throttle shadow map rendering on mobile to cut shadow-pass GPU cost by 50-67%
+    if (isMobile && renderer.shadowMap.enabled) {
+      shadowFrameCounter++;
+      var shStep = isLowMidMobile ? 3 : 2;
+      if (shadowFrameCounter % shStep === 0) renderer.shadowMap.needsUpdate = true;
+    }
 
     if (composer && !liteMode && !isSoftwareGl) {
       composer.render();
