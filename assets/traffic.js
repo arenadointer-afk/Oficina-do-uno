@@ -2126,8 +2126,17 @@
     }
 
     // Bind up to 4 nearest houses with living family NPCs (2 adults + 1 child) on daily routines!
-    function syncFamilies(homes, focusX, focusZ) {
+    var _famCheckAt = 0;
+    var _lastFamX = 99999, _lastFamZ = 99999;
+    function syncFamilies(homes, focusX, focusZ, focusSpeed) {
       if (!homes || !homes.length) return;
+      if (Math.abs(focusSpeed || 0) > 16) return; // Don't spike frame time spawning house NPCs while racing fast
+      var nowMs = performance.now();
+      var moved = Math.hypot(focusX - _lastFamX, focusZ - _lastFamZ);
+      if (nowMs - _famCheckAt < 900 && moved < 18) return;
+      _famCheckAt = nowMs;
+      _lastFamX = focusX;
+      _lastFamZ = focusZ;
       var sorted = homes.slice().sort(function (a, b) {
         return Math.hypot(a.x - focusX, a.z - focusZ) - Math.hypot(b.x - focusX, b.z - focusZ);
       });
@@ -2977,13 +2986,17 @@
     }
 
     var lastWorld = null;
+    var _lastRoutineHomesLen = -1;
     function update(dt, focusX, focusZ, focusYaw, focusSpeed, playerPos, mechState, world, fx, sound) {
       if (world) lastWorld = world;
       if (world && world.getGasStations) syncAttendants(world.getGasStations());
       if (world && world.getHomes) {
         var curHomes = world.getHomes();
-        syncFamilies(curHomes, focusX, focusZ);
-        initHomeRoutines(curHomes);
+        syncFamilies(curHomes, focusX, focusZ, focusSpeed);
+        if (curHomes.length !== _lastRoutineHomesLen) {
+          _lastRoutineHomesLen = curHomes.length;
+          initHomeRoutines(curHomes);
+        }
       }
       var curBusStops = (world && world.getBusStops) ? world.getBusStops() : [];
       if (curBusStops.length) initBusStopNpcs(curBusStops);

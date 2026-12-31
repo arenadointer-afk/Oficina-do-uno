@@ -7,6 +7,7 @@
   "scripts": {
     "dev": "node server.js",
     "start": "node server.js",
+    "termux": "bash termux-start.sh",
     "build": "node --check server.js && node --check assets/textures.js && node --check assets/audio.js && node --check assets/effects.js && node --check assets/mechanic.js && node --check assets/uno.js && node --check assets/cockpit.js && node --check assets/world.js && node --check assets/traffic.js && node --check assets/multiplayer.js && node --check assets/game.js && node -e \"const fs=require('fs');['assets/index.html','assets/three.min.js','assets/textures.js','assets/audio.js','assets/effects.js','assets/mechanic.js','assets/uno.js','assets/cockpit.js','assets/world.js','assets/traffic.js','assets/multiplayer.js','assets/game.js'].forEach(f=>{if(!fs.existsSync(f))throw new Error('Missing '+f)});console.log('Build OK')\"",
     "lint": "node --check server.js && node --check assets/textures.js && node --check assets/audio.js && node --check assets/effects.js && node --check assets/mechanic.js && node --check assets/uno.js && node --check assets/cockpit.js && node --check assets/world.js && node --check assets/traffic.js && node --check assets/multiplayer.js && node --check assets/game.js"
   },

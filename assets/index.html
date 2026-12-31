@@ -669,6 +669,15 @@
         <input id="mp-name-input" class="mp-input" type="text" maxlength="16" placeholder="Seu apelido..." />
         <button id="btn-mp-save-name" class="mp-mini-btn" type="button">Salvar</button>
       </div>
+      <div class="mp-row">
+        <input id="mp-server-input" class="mp-input" type="text" maxlength="120" placeholder="Servidor Termux (ex: 192.168.0.10:3000)" />
+        <button id="btn-mp-connect" class="mp-mini-btn grp" type="button">Conectar</button>
+      </div>
+      <div class="mp-row">
+        <input id="mp-room-input" class="mp-input" type="text" maxlength="24" placeholder="Sala (opcional, ex: racha)" />
+        <button id="btn-mp-termux" class="mp-mini-btn" type="button">Termux</button>
+        <button id="btn-mp-copy" class="mp-mini-btn" type="button">Copiar</button>
+      </div>
       <div id="mp-players-list"></div>
       <div class="mp-emotes">
         <button class="mp-emote-btn" type="button" data-msg="E aí!">E aí!</button>
@@ -683,6 +692,7 @@
       </div>
       <div class="set-grid">
         <button id="btn-mp-leave-grp" class="set-btn" type="button">Sair do Grupo</button>
+        <button id="btn-mp-default-srv" class="set-btn" type="button">Servidor Padrão</button>
         <button id="btn-close-mp" class="set-btn primary" type="button">Fechar</button>
       </div>
     </div>
@@ -901,7 +911,7 @@
     window.ShaderPass = ShaderPass;
     window.OutputPass = OutputPass;
 
-    const BUILD_TAG = 'v=34';
+    const BUILD_TAG = 'v=35';
     const scripts = [
       'textures.js',
       'audio.js',
@@ -944,7 +954,7 @@
 
     // Register Service Worker + in-app Android/iOS install prompt
     if ('serviceWorker' in navigator) {
-      navigator.serviceWorker.register('/sw.js?v=34').then((reg) => {
+      navigator.serviceWorker.register('/sw.js?v=35').then((reg) => {
         if (reg && reg.update) reg.update();
       }).catch((e) => {
         console.warn('[PWA] Falha ao registrar service worker:', e);

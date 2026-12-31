@@ -884,7 +884,7 @@
         // Emit twin rear tire skid marks & smoke clouds on ground only
         st._skidTick = (st._skidTick || 0) - dt;
         if (fx && driven && !st.airborne && (skidAmt > 0.16 || burnout > 0.16) && st._skidTick <= 0) {
-          st._skidTick = 0.038;
+          st._skidTick = isLite ? 0.082 : 0.058;
           var cosY = Math.cos(st.yaw), sinY = Math.sin(st.yaw);
           for (var side = -1; side <= 1; side += 2) {
             var lx = side * 0.68, lz = 1.12;

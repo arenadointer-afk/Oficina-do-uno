@@ -89,10 +89,18 @@
     var selfName = '';
     var savedName = '';
     var currentRoom = '';
+    var customServerUrl = '';
     try { savedName = localStorage.getItem(DEFAULT_NAME_KEY) || ''; } catch (_e) {}
     try {
-      var qRoom = new URLSearchParams(window.location.search).get('room');
-      currentRoom = sanitizeRoom(qRoom || localStorage.getItem(ROOM_KEY) || '');
+      var qp = new URLSearchParams(window.location.search);
+      currentRoom = sanitizeRoom(qp.get('room') || localStorage.getItem(ROOM_KEY) || '');
+      var qSrv = (qp.get('server') || '').trim();
+      if (qSrv) {
+        customServerUrl = normalizeServerInput(qSrv);
+        if (customServerUrl) localStorage.setItem(SERVER_URL_KEY, customServerUrl);
+      } else {
+        customServerUrl = normalizeServerInput(localStorage.getItem(SERVER_URL_KEY) || '');
+      }
     } catch (_e) {}
 
     var selfGroupId = null;
@@ -517,14 +525,26 @@
       remoteList.length = 0;
     }
 
+    function normalizeServerInput(raw) {
+      var s = String(raw || '').trim();
+      if (!s) return '';
+      if (/^wss?:\/\//i.test(s)) return s.replace(/\/+$/, '');
+      if (/^https?:\/\//i.test(s)) return s.replace(/\/+$/, '');
+      // Bare IP or host[:port] (e.g., 192.168.0.10 or 192.168.0.10:3000)
+      var clean = s.replace(/\/+$/, '');
+      if (!/:\d+$/.test(clean) && clean.indexOf('/') < 0) clean += ':3000';
+      return 'http://' + clean;
+    }
+
     function getWsUrl() {
-      var custom = '';
-      try { custom = localStorage.getItem(SERVER_URL_KEY) || ''; } catch (_e) {}
+      var custom = customServerUrl;
       var base;
       if (custom) {
-        base = /^wss?:\/\//i.test(custom)
-          ? custom
-          : custom.replace(/^http/i, 'ws').replace(/\/+$/, '') + '/ws';
+        if (/^wss?:\/\//i.test(custom)) {
+          base = custom.indexOf('/ws') >= 0 ? custom : (custom.replace(/\/+$/, '') + '/ws');
+        } else {
+          base = custom.replace(/^http/i, 'ws').replace(/\/+$/, '') + '/ws';
+        }
       } else {
         var proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
         base = proto + '//' + window.location.host + '/ws';
@@ -533,6 +553,16 @@
         base += (base.indexOf('?') >= 0 ? '&' : '?') + 'room=' + encodeURIComponent(currentRoom);
       }
       return base;
+    }
+
+    function getShareUrl() {
+      var base = customServerUrl
+        ? customServerUrl.replace(/^ws/i, 'http').replace(/\/ws$/i, '')
+        : (window.location.origin || '');
+      if (!base) return '';
+      var qs = [];
+      if (currentRoom) qs.push('room=' + encodeURIComponent(currentRoom));
+      return base + (qs.length ? ('/?' + qs.join('&')) : '');
     }
 
     function send(payload, checkBackpressure) {
@@ -1144,11 +1174,26 @@
         selfId: selfId,
         selfName: selfName || savedName || 'Você',
         room: currentRoom || 'mundo-principal',
+        serverUrl: customServerUrl,
+        wsUrl: getWsUrl(),
         rttMs: rttMs,
         ridingDriverId: ridingDriverId,
         ridingSeat: ridingSeat,
         groupId: selfGroupId,
       };
+    }
+
+    function reconnectFresh() {
+      if (reconnectTimer) { clearTimeout(reconnectTimer); reconnectTimer = 0; }
+      reconnectDelay = 1500;
+      if (ws) {
+        try { ws.close(); } catch (_e) {}
+        ws = null;
+      }
+      connected = false;
+      clearAllRemotes();
+      if (cb.onStatusChange) cb.onStatusChange(getStatus());
+      connect();
     }
 
     function setRoom(roomName) {
@@ -1159,13 +1204,18 @@
         if (clean) localStorage.setItem(ROOM_KEY, clean);
         else localStorage.removeItem(ROOM_KEY);
       } catch (_e) {}
-      if (ws) {
-        try { ws.close(); } catch (_e) {}
-        ws = null;
-      }
-      connected = false;
-      clearAllRemotes();
-      connect();
+      reconnectFresh();
+    }
+
+    function setServerUrl(rawUrl) {
+      var norm = normalizeServerInput(rawUrl);
+      customServerUrl = norm;
+      try {
+        if (norm) localStorage.setItem(SERVER_URL_KEY, norm);
+        else localStorage.removeItem(SERVER_URL_KEY);
+      } catch (_e) {}
+      reconnectFresh();
+      return norm;
     }
 
     function dispose() {
@@ -1188,6 +1238,9 @@
       connect: connect,
       dispose: dispose,
       setRoom: setRoom,
+      setServerUrl: setServerUrl,
+      getServerUrl: function () { return customServerUrl; },
+      getShareUrl: getShareUrl,
       update: update,
       sendState: sendState,
       getStatus: getStatus,

@@ -1,4 +1,5 @@
 import http from 'node:http';
+import os from 'node:os';
 import zlib from 'node:zlib';
 import express from 'express';
 import path from 'node:path';
@@ -375,6 +376,26 @@ function releasePassengersOf(driverEntry) {
   }
 }
 
+function getLanIps() {
+  const ips = [];
+  try {
+    const nets = os.networkInterfaces();
+    for (const ifaces of Object.values(nets)) {
+      if (!Array.isArray(ifaces)) continue;
+      for (const info of ifaces) {
+        if (!info || info.family !== 'IPv4' || info.internal) continue;
+        if (!ips.includes(info.address)) ips.push(info.address);
+      }
+    }
+  } catch (_e) {}
+  // Prefer typical Wi-Fi / Android Hotspot subnets first
+  ips.sort((a, b) => {
+    const rank = (ip) => (/^192\.168\./.test(ip) ? 0 : /^10\./.test(ip) ? 1 : /^172\.(1[6-9]|2\d|3[01])\./.test(ip) ? 2 : 3);
+    return rank(a) - rank(b);
+  });
+  return ips;
+}
+
 app.get('/api/online', (req, res) => {
   const roomFilter = req.query.room ? sanitizeRoom(req.query.room) : DEFAULT_ROOM;
   const rm = rooms.get(roomFilter);
@@ -383,6 +404,22 @@ app.get('/api/online', (req, res) => {
     room: roomFilter,
     rooms: rooms.size,
     maxPlayersPerRoom: MAX_PLAYERS_PER_ROOM,
+  });
+});
+
+app.get('/api/server-info', (req, res) => {
+  const roomFilter = req.query.room ? sanitizeRoom(req.query.room) : DEFAULT_ROOM;
+  const rm = rooms.get(roomFilter);
+  const lanIps = getLanIps();
+  res.json({
+    online: req.query.room ? (rm ? rm.size : 0) : players.size,
+    room: roomFilter,
+    rooms: rooms.size,
+    maxPlayersPerRoom: MAX_PLAYERS_PER_ROOM,
+    port: PORT,
+    lanIps,
+    httpUrls: lanIps.map((ip) => `http://${ip}:${PORT}`),
+    wsUrls: lanIps.map((ip) => `ws://${ip}:${PORT}/ws`),
   });
 });
 
@@ -919,5 +956,10 @@ wss.on('close', () => {
 });
 
 server.listen(PORT, HOST, () => {
+  const lanIps = getLanIps();
   console.log(`Oficina do Uno (HTTP + WS Multiplayer) listening on http://${HOST}:${PORT}`);
+  console.log(`  Local: http://127.0.0.1:${PORT}`);
+  for (const ip of lanIps) {
+    console.log(`  Wi-Fi/LAN: http://${ip}:${PORT}  (WS: ws://${ip}:${PORT}/ws)`);
+  }
 });

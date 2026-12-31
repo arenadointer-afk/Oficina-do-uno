@@ -324,11 +324,18 @@
     var envTarget = null;
     var lastEnvHour = -99;
     var lastEnvWet = -99;
-    function refreshHdrEnv(force) {
+    var lastEnvAt = 0;
+    function refreshHdrEnv(force, curSpeed) {
       if (!pmremGen) {
         try { pmremGen = new THREE.PMREMGenerator(renderer); } catch (_e) { return; }
       }
-      if (!force && (_wPerf.isSoftwareGl || (Math.abs(timeHours - lastEnvHour) < 0.45 && Math.abs(wetness - lastEnvWet) < 0.18))) return;
+      var nowMs = performance.now();
+      if (!force) {
+        if (_wPerf.isSoftwareGl) return;
+        if (Math.abs(curSpeed || 0) > 12) return; // Never hitch the car with cube-map rebuilds at high speed
+        if (nowMs - lastEnvAt < 8000) return;
+        if (Math.abs(timeHours - lastEnvHour) < 0.55 && Math.abs(wetness - lastEnvWet) < 0.34) return;
+      }
       try {
         var nextEnv = pmremGen.fromScene(envScene, 0.03);
         if (envTarget) envTarget.dispose();
@@ -337,9 +344,10 @@
         if ('environmentIntensity' in scene) scene.environmentIntensity = 1.08;
         lastEnvHour = timeHours;
         lastEnvWet = wetness;
+        lastEnvAt = nowMs;
       } catch (_e2) {}
     }
-    refreshHdrEnv(true);
+    refreshHdrEnv(true, 0);
 
     // Dynamic Lighting Rig (Morning / Day / GTA SA Sunset / Moonlight Night)
     var hemi = new THREE.HemisphereLight(0xaad0ff, 0x3b352c, 0.88);
@@ -2288,7 +2296,8 @@
       }
     }
 
-    function updateChunks(x, z, lite, instant) {
+    var disposeQueue = [];
+    function updateChunks(x, z, lite, instant, curSpeed) {
       var cx = Math.floor((x + 22) / CHUNK_SIZE);
       var cz = Math.floor((z + 30) / CHUNK_SIZE);
       wetMirrorMesh.position.x = x;
@@ -2301,6 +2310,7 @@
         lastCz = cz;
         var rad = (lite || _wFast) ? 1 : 2;
         if (x > 130 && !_wFast) rad = Math.max(rad, 2); // Keep opposite island skyline visible across the bay on desktop!
+        var radRemove = rad + 1; // 1-chunk hysteresis band prevents create/dispose thrashing at high speed
         var keep = {};
         chunkQueue.length = 0;
         for (var ix = cx - rad; ix <= cx + rad; ix++) {
@@ -2326,10 +2336,9 @@
           if (!Object.prototype.hasOwnProperty.call(chunks, ck)) continue;
           if (!keep[ck]) {
             var old = chunks[ck];
+            if (Math.abs(old.cx - cx) <= radRemove && Math.abs(old.cz - cz) <= radRemove) continue;
             scene.remove(old.group);
-            if (old.disposables) {
-              for (var di = 0; di < old.disposables.length; di++) old.disposables[di].dispose();
-            }
+            if (old.disposables && old.disposables.length) disposeQueue.push(old.disposables);
             delete chunks[ck];
             removed = true;
           }
@@ -2337,7 +2346,7 @@
         if (removed) rebuildChunkCaches();
       }
 
-      // Build at most 1 chunk per frame while playing -> ZERO stutter when driving fast or jumping ramps!
+      // Build at most 1 chunk per frame (prefer nearest; avoid doubling with GPU disposals on the same frame)
       if (chunkQueue.length > 0) {
         var budget = instant ? chunkQueue.length : 1;
         for (var bi = 0; bi < budget && chunkQueue.length > 0; bi++) {
@@ -2347,6 +2356,12 @@
           }
         }
         rebuildChunkCaches();
+      } else if (disposeQueue.length > 0 && Math.abs(curSpeed || 0) < 18) {
+        // Dispose old GPU geometries/materials gradually on calm frames instead of during chunk-load spikes
+        var dList = disposeQueue.shift();
+        for (var di = 0; di < dList.length; di++) {
+          try { dList[di].dispose(); } catch (_e) {}
+        }
       }
     }
 
@@ -2808,7 +2823,7 @@
       else { rainTarget = 1.0; stormTarget = 1.0; }
     }
 
-    function updateEnvironment(dt, fx, fz, sound) {
+    function updateEnvironment(dt, fx, fz, sound, curSpeed) {
       // Advance 24 in-game hours every 1 real hour (3600s) naturally!
       timeHours = (timeHours + dt * HOURS_PER_SEC) % 24;
       windTime += dt;
@@ -2935,8 +2950,8 @@
       scene.fog.color.copy(_cF);
       scene.fog.density = (_wMobile ? 0.0068 : 0.0056) + nightFactor * 0.0024 + wetness * 0.0030 + storminess * 0.0044;
 
-      // Refresh HDR PMREM environment reflections when time of day or weather shifts meaningfully
-      refreshHdrEnv(false);
+      // Refresh HDR PMREM environment reflections only when calm and weather/hour shifts meaningfully
+      refreshHdrEnv(false, curSpeed);
 
       // Brighten warm streetlamp bulbs, windows & workshop glow at dusk/night or heavy storms!
       var lampBoost = Math.max(nightFactor, storminess * 0.65);

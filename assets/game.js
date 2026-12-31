@@ -386,6 +386,12 @@
   var mpConnStatus = $("mp-conn-status");
   var mpNameInput = $("mp-name-input");
   var btnMpSaveName = $("btn-mp-save-name");
+  var mpServerInput = $("mp-server-input");
+  var btnMpConnect = $("btn-mp-connect");
+  var mpRoomInput = $("mp-room-input");
+  var btnMpTermux = $("btn-mp-termux");
+  var btnMpCopy = $("btn-mp-copy");
+  var btnMpDefaultSrv = $("btn-mp-default-srv");
   var mpPlayersList = $("mp-players-list");
   var mpChatInput = $("mp-chat-input");
   var btnMpSendChat = $("btn-mp-send-chat");
@@ -1229,8 +1235,10 @@
       btnMp.classList.toggle("online", st.connected && st.onlineCount > 1);
     }
     if (mpConnStatus) {
+      var roomLbl = st.room || "mundo-principal";
+      var pingLbl = st.rttMs ? (" · " + st.rttMs + "ms") : "";
       mpConnStatus.textContent = st.connected
-        ? ("Conectado · Mundo Principal (" + st.onlineCount + " online)")
+        ? ("Conectado · " + roomLbl + " (" + st.onlineCount + " online)" + pingLbl)
         : "Sem conexão — jogando no modo solo";
     }
     if (btnLeaveRide) {
@@ -2821,7 +2829,12 @@
   if (btnMp && mpModal) {
     btnMp.addEventListener("click", function () {
       sound.unlock();
-      if (mp && mpNameInput) mpNameInput.value = mp.getStatus().selfName || "";
+      if (mp) {
+        var stNow = mp.getStatus();
+        if (mpNameInput) mpNameInput.value = stNow.selfName || "";
+        if (mpServerInput) mpServerInput.value = stNow.serverUrl || "";
+        if (mpRoomInput) mpRoomInput.value = (stNow.room && stNow.room !== "mundo-principal") ? stNow.room : "";
+      }
       renderMpStatus();
       renderMpPlayers();
       mpModal.style.display = "flex";
@@ -2836,6 +2849,58 @@
       if (!nm) return;
       saveProfileName(nm, false);
       renderMpPlayers();
+    });
+  }
+  if (btnMpConnect) {
+    var connectCustomMp = function () {
+      if (!mp) return;
+      var srv = mpServerInput ? mpServerInput.value.trim() : "";
+      var rm = mpRoomInput ? mpRoomInput.value.trim() : "";
+      if (mp.setRoom) mp.setRoom(rm);
+      if (mp.setServerUrl) mp.setServerUrl(srv);
+      showMsg(srv ? ("Conectando em " + srv + "...") : "Reconectando no servidor padrão...", 2.2);
+      renderMpStatus();
+    };
+    btnMpConnect.addEventListener("click", connectCustomMp);
+    if (mpServerInput) mpServerInput.addEventListener("keydown", function (e) { e.stopPropagation(); if (e.key === "Enter") connectCustomMp(); });
+    if (mpRoomInput) mpRoomInput.addEventListener("keydown", function (e) { e.stopPropagation(); if (e.key === "Enter") connectCustomMp(); });
+  }
+  if (btnMpTermux) {
+    btnMpTermux.addEventListener("click", function () {
+      if (!mp || !mp.setServerUrl) return;
+      var localUrl = "http://127.0.0.1:3000";
+      if (mpServerInput) mpServerInput.value = localUrl;
+      if (mpRoomInput && mp.setRoom) mp.setRoom(mpRoomInput.value.trim());
+      mp.setServerUrl(localUrl);
+      showMsg("Conectando no Termux local (127.0.0.1:3000)...", 2.2);
+      renderMpStatus();
+    });
+  }
+  if (btnMpDefaultSrv) {
+    btnMpDefaultSrv.addEventListener("click", function () {
+      if (!mp || !mp.setServerUrl) return;
+      if (mpServerInput) mpServerInput.value = "";
+      if (mpRoomInput) mpRoomInput.value = "";
+      if (mp.setRoom) mp.setRoom("");
+      mp.setServerUrl("");
+      showMsg("Voltando ao servidor padrão...", 2.0);
+      renderMpStatus();
+    });
+  }
+  if (btnMpCopy) {
+    btnMpCopy.addEventListener("click", function () {
+      if (!mp || !mp.getShareUrl) return;
+      var link = mp.getShareUrl();
+      if (!link) return;
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        navigator.clipboard.writeText(link).then(function () {
+          showMsg("Link copiado: " + link, 2.6);
+        }).catch(function () {
+          showMsg("Link: " + link, 3.2);
+        });
+      } else {
+        showMsg("Link: " + link, 3.2);
+      }
     });
   }
   if (btnMpSendChat && mpChatInput) {
@@ -3541,8 +3606,8 @@
     var focusYaw = focus.yaw || 0;
     window.__camRefX = focus.x;
     window.__camRefZ = focus.z;
-    world.updateChunks(focus.x, focus.z, liteMode || isSoftwareGl || isMobile, false);
-    if (world.updateEnvironment) world.updateEnvironment(dt, focus.x, focus.z, sound);
+    world.updateChunks(focus.x, focus.z, liteMode || isSoftwareGl || isMobile, false, focusSpeed);
+    if (world.updateEnvironment) world.updateEnvironment(dt, focus.x, focus.z, sound, focusSpeed);
     if (world.updateBirds) world.updateBirds(dt, focus.x, focus.z);
     if (world.updatePlanes) world.updatePlanes(dt, focus.x, focus.z);
     if (world.updateProps) world.updateProps(dt, fx, sound);
@@ -3586,12 +3651,17 @@
       );
     }
     updateSoundCarsAudio(focus, dt);
-    // Subtle water mist spray behind tires when driving fast in the rain
-    if (driving && !liteMode && world.getWetness && world.getWetness() > 0.35 && Math.abs(focusSpeed) > 6.0 && Math.random() < 0.45) {
-      var backX = focus.x + Math.sin(focusYaw) * 1.65;
-      var backZ = focus.z + Math.cos(focusYaw) * 1.65;
-      var sprayGroundY = Math.max(0, world.groundY(backX, backZ));
-      fx.spawnSmoke(backX + (Math.random() - 0.5) * 1.1, sprayGroundY + 0.16, backZ + (Math.random() - 0.5) * 0.4, 0, 0.38, 0, 0xcbd5e1, 0.22, 0.95, 0.22, 0.42);
+    // Throttled water mist spray behind tires when driving fast in the rain
+    if (driving && !liteMode && world.getWetness && world.getWetness() > 0.35 && Math.abs(focusSpeed) > 6.0) {
+      if (!window._rainSprayT) window._rainSprayT = 0;
+      window._rainSprayT -= dt;
+      if (window._rainSprayT <= 0) {
+        window._rainSprayT = isMobile ? 0.14 : 0.095;
+        var backX = focus.x + Math.sin(focusYaw) * 1.65;
+        var backZ = focus.z + Math.cos(focusYaw) * 1.65;
+        var sprayGroundY = Math.max(0, world.groundY(backX, backZ));
+        fx.spawnSmoke(backX + (Math.random() - 0.5) * 1.1, sprayGroundY + 0.16, backZ + (Math.random() - 0.5) * 0.4, 0, 0.38, 0, 0xcbd5e1, 0.22, 0.95, 0.22, 0.42);
+      }
     }
     if (mp) {
       var localHostCar = driving ? (activeKind === "uno" ? { x: uno.state.x, y: uno.state.y, z: uno.state.z, yaw: uno.state.yaw, kind: "car" } : (hijacked ? { x: hijacked.x, y: hijackedState.y || 0, z: hijacked.z, yaw: hijacked.yaw, kind: hijacked.kind } : null)) : null;
@@ -3635,7 +3705,7 @@
     var useFpCockpit = started && isFirstPersonActive();
     var targetFov = useFpCockpit ? (68 + Math.min(6, Math.abs(focusSpeed) * 0.16)) : 60;
     var targetNear = useFpCockpit ? 0.08 : 0.2;
-    if (Math.abs(activeFov - targetFov) > 0.05 || camera.near !== targetNear) {
+    if (Math.abs(activeFov - targetFov) > 0.28 || camera.near !== targetNear) {
       activeFov += (targetFov - activeFov) * Math.min(1, dt * 9);
       camera.fov = activeFov;
       camera.near = targetNear;
@@ -3815,10 +3885,11 @@
       }
     }
 
-    // Throttle shadow map rendering (every 4th frame mobile, every 2nd frame desktop) for huge FPS win!
+    // Throttle shadow map rendering more aggressively while driving fast (huge GPU win!)
     if (renderer.shadowMap.enabled) {
       shadowFrameCounter++;
-      var shadowStride = isMobile ? 4 : 2;
+      var fastDriving = Math.abs(focusSpeed) > 10.0;
+      var shadowStride = fastDriving ? (isMobile ? 6 : 4) : (isMobile ? 4 : 2);
       if (shadowFrameCounter % shadowStride === 0) renderer.shadowMap.needsUpdate = true;
     }
 
