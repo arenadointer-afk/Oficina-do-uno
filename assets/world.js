@@ -2518,6 +2518,10 @@
       }
     }
 
+    var _colPos = { x: 0, z: 0 };
+    var _colState = { hit: false, brokeProp: false };
+    var _colRes = { x: 0, z: 0, hit: false, brokeProp: false };
+
     function collideList(arr, rx, rz, r, state, impact, actorY) {
       for (var i = 0; i < arr.length; i++) {
         var c = arr[i];
@@ -2551,12 +2555,15 @@
           }
         }
       }
-      return { x: rx, z: rz };
+      _colPos.x = rx;
+      _colPos.z = rz;
+      return _colPos;
     }
 
     function collide(x, z, r, impact, actorY) {
-      var res = { x: x, z: z, hit: false, brokeProp: false };
-      var st = { hit: false, brokeProp: false };
+      var st = _colState;
+      st.hit = false;
+      st.brokeProp = false;
       var p = collideList(staticColliders, x, z, r, st, impact, actorY);
       var rx = p.x, rz = p.z;
 
@@ -2582,6 +2589,7 @@
         if (rz > 440) { rz = 440; st.hit = true; }
       }
 
+      var res = _colRes;
       res.x = rx; res.z = rz; res.hit = st.hit; res.brokeProp = st.brokeProp;
       return res;
     }
@@ -2693,6 +2701,9 @@
       return best;
     }
 
+    var _rampRes = { y: 0, slope: 0, dirX: 0, dirZ: 0, edge: false };
+    var _rampWallRes = { x: 0, z: 0, hit: false };
+
     function getRampAt(x, z) {
       for (var li = -1; li < activeChunks.length; li++) {
         var arr = li < 0 ? staticRamps : activeChunks[li].ramps;
@@ -2704,7 +2715,12 @@
           var lat = Math.abs(-dx * r.dirZ + dz * r.dirX);
           if (lat <= r.width / 2 + 0.18 && along >= -r.length / 2 - 0.1 && along <= r.length / 2 + 0.15) {
             var u = Math.max(0, Math.min(1, (along + r.length / 2) / r.length));
-            return { y: u * r.height, slope: r.slope, dirX: r.dirX, dirZ: r.dirZ, edge: u > 0.88 };
+            _rampRes.y = u * r.height;
+            _rampRes.slope = r.slope;
+            _rampRes.dirX = r.dirX;
+            _rampRes.dirZ = r.dirZ;
+            _rampRes.edge = u > 0.88;
+            return _rampRes;
           }
         }
       }
@@ -2754,7 +2770,10 @@
           rz = r.z + along * r.dirZ + lat * r.dirX;
         }
       }
-      return { x: rx, z: rz, hit: hit };
+      _rampWallRes.x = rx;
+      _rampWallRes.z = rz;
+      _rampWallRes.hit = hit;
+      return _rampWallRes;
     }
 
     function updateBirds(dt, fx, fz) {

@@ -656,6 +656,8 @@
 
     // Oriented Bounding Box (OBB) solid collision solver so walking mechanic never clips through the car,
     // while allowing jumping cleanly ON TOP of the hood, roof, and rear hatch!
+    var _unoColRes = { x: 0, z: 0, hit: false, onTop: false, topY: 0 };
+
     function collideCircle(cx, cz, r, actorY) {
       var hw = 0.88;
       var hl = 1.92;
@@ -671,12 +673,24 @@
       var ex = lx - clx;
       var ez = lz - clz;
       var d2 = ex * ex + ez * ez;
-      if (d2 >= r * r) return { x: cx, z: cz, hit: false };
+      if (d2 >= r * r) {
+        _unoColRes.x = cx;
+        _unoColRes.z = cz;
+        _unoColRes.hit = false;
+        _unoColRes.onTop = false;
+        _unoColRes.topY = 0;
+        return _unoColRes;
+      }
 
       if (typeof actorY === 'number') {
         var deckY = unoDeckYAtLocal(clz);
         if (actorY >= deckY - 0.50) {
-          return { x: cx, z: cz, hit: false, onTop: true, topY: deckY };
+          _unoColRes.x = cx;
+          _unoColRes.z = cz;
+          _unoColRes.hit = false;
+          _unoColRes.onTop = true;
+          _unoColRes.topY = deckY;
+          return _unoColRes;
         }
       }
 
@@ -693,12 +707,16 @@
         else lz = (lz >= 0 ? 1 : -1) * (hl + r);
       }
       // Rotate back to world space
-      return {
-        x: st.x + lx * c + lz * s,
-        z: st.z - lx * s + lz * c,
-        hit: true,
-      };
+      _unoColRes.x = st.x + lx * c + lz * s;
+      _unoColRes.z = st.z - lx * s + lz * c;
+      _unoColRes.hit = true;
+      _unoColRes.onTop = false;
+      _unoColRes.topY = 0;
+      return _unoColRes;
     }
+
+    var _unoImpactBuf = { speed: 0, fromX: 0, fromZ: 0, dirX: 0, dirZ: 0, fx: null, sound: null };
+    var _unoHitInfoBuf = { hitFront: false, hitRear: false, hitSide: 0 };
 
     function getSupportY(cx, cz, r, curY) {
       var hw = 0.90 + (r || 0.3) * 0.45;
@@ -910,18 +928,20 @@
         var nx = st.airborne ? (st.x + st.airVx * dt) : (st.x - Math.sin(st.yaw) * st.speed * dt);
         var nz = st.airborne ? (st.z + st.airVz * dt) : (st.z - Math.cos(st.yaw) * st.speed * dt);
         var hitSpd = st.airborne ? Math.hypot(st.airVx, st.airVz) : Math.abs(st.speed);
-        var col = world.collide(nx, nz, 0.96, {
-          speed: hitSpd,
-          fromX: st.x,
-          fromZ: st.z,
-          dirX: -Math.sin(st.yaw),
-          dirZ: -Math.cos(st.yaw),
-          fx: fx,
-          sound: sound,
-        });
+        _unoImpactBuf.speed = hitSpd;
+        _unoImpactBuf.fromX = st.x;
+        _unoImpactBuf.fromZ = st.z;
+        _unoImpactBuf.dirX = -Math.sin(st.yaw);
+        _unoImpactBuf.dirZ = -Math.cos(st.yaw);
+        _unoImpactBuf.fx = fx;
+        _unoImpactBuf.sound = sound;
+        var col = world.collide(nx, nz, 0.96, _unoImpactBuf);
         var hitHard = col.hit;
         var brokeProp = !!col.brokeProp;
-        var hitInfo = { hitFront: st.speed >= 0, hitRear: st.speed < 0, hitSide: 0 };
+        var hitInfo = _unoHitInfoBuf;
+        hitInfo.hitFront = st.speed >= 0;
+        hitInfo.hitRear = st.speed < 0;
+        hitInfo.hitSide = 0;
         var hx = st.x - Math.sin(st.yaw) * Math.sign(st.speed || 1) * 1.4;
         var hz = st.z - Math.cos(st.yaw) * Math.sign(st.speed || 1) * 1.4;
 

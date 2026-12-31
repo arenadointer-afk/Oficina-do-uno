@@ -2411,15 +2411,14 @@
     var hHW = isBus ? 1.18 : isTractor ? 1.02 : isTrike ? 0.68 : isCar ? 0.81 : v.kind === 'moto' ? 0.34 : 0.25;
     var hHL = isBus ? 3.95 : isTractor ? 1.85 : isTrike ? 1.32 : isCar ? 1.78 : v.kind === 'moto' ? 0.94 : 0.78;
     var hitSpd = hs.airborne ? Math.hypot(hs.airVx, hs.airVz) : Math.abs(hs.speed);
-    var col = world.collide(nx, nz, rad, {
-      speed: hitSpd,
-      fromX: v.x,
-      fromZ: v.z,
-      dirX: -Math.sin(v.yaw),
-      dirZ: -Math.cos(v.yaw),
-      fx: fx,
-      sound: sound,
-    });
+    _hijackImpactBuf.speed = hitSpd;
+    _hijackImpactBuf.fromX = v.x;
+    _hijackImpactBuf.fromZ = v.z;
+    _hijackImpactBuf.dirX = -Math.sin(v.yaw);
+    _hijackImpactBuf.dirZ = -Math.cos(v.yaw);
+    _hijackImpactBuf.fx = fx;
+    _hijackImpactBuf.sound = sound;
+    var col = world.collide(nx, nz, rad, _hijackImpactBuf);
     var hardHit = col.hit;
     var brokeProp = !!col.brokeProp;
     var hitFront = hs.speed >= 0, hitRear = hs.speed < 0, hitSide = 0;
@@ -3467,6 +3466,9 @@
     vehX: 0, vehY: 0, vehZ: 0, vehYaw: 0, vehSpeed: 0,
     outfit: _mpOutfitBuf,
   };
+  var _drvInputBuf = { fwd: false, back: false, steer: 0, left: false, right: false, brake: false };
+  var _hijackImpactBuf = { speed: 0, fromX: 0, fromZ: 0, dirX: 0, dirZ: 0, fx: null, sound: null };
+  var PHYS_MAX_STEP = 1 / 60;
 
   function tick(now) {
     if (document.hidden) {
@@ -3488,14 +3490,13 @@
     }
 
     var keySteer = ((keys.KeyA || keys.ArrowLeft) ? 1 : 0) - ((keys.KeyD || keys.ArrowRight) ? 1 : 0);
-    var drvInput = {
-      fwd: !!(keys.KeyW || keys.ArrowUp || touchDrive.fwd),
-      back: !!(keys.KeyS || keys.ArrowDown || touchDrive.back),
-      steer: Math.abs(driveJoyX) > 0.05 ? driveJoyX : keySteer,
-      left: !!(keys.KeyA || keys.ArrowLeft),
-      right: !!(keys.KeyD || keys.ArrowRight),
-      brake: !!(keys.Space || touchDrive.brake),
-    };
+    var drvInput = _drvInputBuf;
+    drvInput.fwd = !!(keys.KeyW || keys.ArrowUp || touchDrive.fwd);
+    drvInput.back = !!(keys.KeyS || keys.ArrowDown || touchDrive.back);
+    drvInput.steer = Math.abs(driveJoyX) > 0.05 ? driveJoyX : keySteer;
+    drvInput.left = !!(keys.KeyA || keys.ArrowLeft);
+    drvInput.right = !!(keys.KeyD || keys.ArrowRight);
+    drvInput.brake = !!(keys.Space || touchDrive.brake);
 
     if (doorSeq) {
       doorSeq.t += dt;
@@ -3562,7 +3563,13 @@
       }
       // Push joystick firmly forward OR hold forward W/↑ to automatically break into a run!
       var isRunning = !!(keys.ShiftLeft || keys.ShiftRight || joyLen > 0.62 || -joyVec.y > 0.56 || fwdHoldTime > 0.52);
-      if (!playerDead && !busPassenger && !(mp && mp.isPassenger && mp.isPassenger())) mech.update(dt, mx, mz, isRunning, world, sound, uno, traffic);
+      var mSteps = dt > PHYS_MAX_STEP * 1.15 ? Math.min(3, Math.ceil(dt / PHYS_MAX_STEP)) : 1;
+      var mSubDt = dt / mSteps;
+      if (!playerDead && !busPassenger && !(mp && mp.isPassenger && mp.isPassenger())) {
+        for (var mStep = 0; mStep < mSteps; mStep++) {
+          mech.update(mSubDt, mx, mz, isRunning, world, sound, uno, traffic);
+        }
+      }
       var wantFov = (isRunning && mech.state.speed > 5.8 && !(mech.isSwimming && mech.isSwimming())) ? 64 : 60;
       if (Math.abs(camera.fov - wantFov) > 0.05) {
         camera.fov += (wantFov - camera.fov) * Math.min(1, dt * 6.5);
@@ -3570,10 +3577,16 @@
       }
     }
 
+    var physSteps = dt > PHYS_MAX_STEP * 1.15 ? Math.min(3, Math.ceil(dt / PHYS_MAX_STEP)) : 1;
+    var subDt = dt / physSteps;
+
     if (world.getNightFactor) uno.state.nightFactor = world.getNightFactor();
-    uno.update(dt, drvInput, started && !playerDead && activeKind === 'uno' && !doorSeq, world, traffic, sound, fx, liteMode);
-    if (hijacked && started && !doorSeq) {
-      updateHijacked(dt, drvInput);
+    var unoActive = started && !playerDead && activeKind === 'uno' && !doorSeq;
+    for (var pStep = 0; pStep < physSteps; pStep++) {
+      uno.update(subDt, drvInput, unoActive, world, traffic, sound, fx, liteMode);
+      if (hijacked && started && !doorSeq) {
+        updateHijacked(subDt, drvInput);
+      }
     }
     checkVehicleInWater();
     if (busPassenger) {

@@ -3043,9 +3043,9 @@
       if (policeCatchCd > 0) policeCatchCd -= dt;
 
       // Update uniformed gas station attendants (frentistas)
-      var attIds = Object.keys(attendants);
-      for (var ai = 0; ai < attIds.length; ai++) {
-        var a = attendants[attIds[ai]];
+      for (var attId in attendants) {
+        if (!Object.prototype.hasOwnProperty.call(attendants, attId)) continue;
+        var a = attendants[attId];
         var distToTgt = Math.hypot(a.targetX - a.x, a.targetZ - a.z);
         if (a.mode === 'toTarget' || a.mode === 'returnHome') {
           var tx = a.mode === 'toTarget' ? a.targetX : a.homeX;
@@ -3487,9 +3487,9 @@
       }
 
       // Replenish boarded bus stop commuters after a short pause so stops feel alive
-      var bsKeys = Object.keys(busStopNpcs);
-      for (var bk = 0; bk < bsKeys.length; bk++) {
-        var bArr = busStopNpcs[bsKeys[bk]];
+      for (var bsKey in busStopNpcs) {
+        if (!Object.prototype.hasOwnProperty.call(busStopNpcs, bsKey)) continue;
+        var bArr = busStopNpcs[bsKey];
         for (var bm = 0; bm < bArr.length; bm++) {
           var bnp = bArr[bm];
           if (bnp.state === 'away') {
@@ -3981,19 +3981,35 @@
       void fx; void sound;
     }
 
+    var _extBike = { hw: 0.25, hl: 0.78 };
+    var _extMoto = { hw: 0.34, hl: 0.94 };
+    var _extBus = { hw: 1.18, hl: 3.74 };
+    var _extTractor = { hw: 0.92, hl: 1.56 };
+    var _extTrike = { hw: 0.64, hl: 1.32 };
+    var _extTypeR = { hw: 0.88, hl: 2.10 };
+    var _extEg6 = { hw: 0.84, hl: 1.98 };
+    var _extSeagull = { hw: 0.84, hl: 1.86 };
+    var _extDefault = { hw: 0.81, hl: 1.78 };
+
     function vehExtents(kindOrModel) {
-      if (kindOrModel === 'bike') return { hw: 0.25, hl: 0.78 };
-      if (kindOrModel === 'moto') return { hw: 0.34, hl: 0.94 };
-      if (kindOrModel === 'bus') return { hw: 1.18, hl: 3.74 };
-      if (kindOrModel === 'tractor') return { hw: 0.92, hl: 1.56 };
-      if (kindOrModel === 'trike') return { hw: 0.64, hl: 1.32 };
-      if (kindOrModel === 'civic_type_r') return { hw: 0.88, hl: 2.10 };
-      if (kindOrModel === 'civic_eg6') return { hw: 0.84, hl: 1.98 };
-      if (kindOrModel === 'byd_seagull') return { hw: 0.84, hl: 1.86 };
-      return { hw: 0.81, hl: 1.78 };
+      if (kindOrModel === 'bike') return _extBike;
+      if (kindOrModel === 'moto') return _extMoto;
+      if (kindOrModel === 'bus') return _extBus;
+      if (kindOrModel === 'tractor') return _extTractor;
+      if (kindOrModel === 'trike') return _extTrike;
+      if (kindOrModel === 'civic_type_r') return _extTypeR;
+      if (kindOrModel === 'civic_eg6') return _extEg6;
+      if (kindOrModel === 'byd_seagull') return _extSeagull;
+      return _extDefault;
     }
 
-    // Exact 2D Separating Axis Theorem (SAT) collision between two oriented vehicle rectangles
+    var _satRes = { pen: 0, nx: 0, nz: 0, hitFront: false, hitRear: false, hitSide: 0 };
+    var _obbRes = { x: 0, z: 0 };
+    var _colAllRes = { x: 0, z: 0, hit: false };
+    var _vehColRes = { x: 0, z: 0, hit: false, hardHit: false, hitFront: false, hitRear: false, hitSide: 0, hitX: 0, hitZ: 0 };
+    var _doorActorsBuf = [];
+
+    // Exact 2D Separating Axis Theorem (SAT) collision between two oriented vehicle rectangles (zero allocations)
     function satOBB(ax, az, aYaw, aHW, aHL, bx, bz, bYaw, bHW, bHL) {
       var ca = Math.cos(aYaw), sa = Math.sin(aYaw);
       var cb = Math.cos(bYaw), sb = Math.sin(bYaw);
@@ -4003,14 +4019,9 @@
       var dx = ax - bx, dz = az - bz;
 
       var minPen = 1e9, nx = 0, nz = 0;
-      var axes = [
-        [aUx, aUz],
-        [aWx, aWz],
-        [bUx, bUz],
-        [bWx, bWz],
-      ];
       for (var i = 0; i < 4; i++) {
-        var ux = axes[i][0], uz = axes[i][1];
+        var ux = i === 0 ? aUx : i === 1 ? aWx : i === 2 ? bUx : bWx;
+        var uz = i === 0 ? aUz : i === 1 ? aWz : i === 2 ? bUz : bWz;
         var dist = dx * ux + dz * uz;
         var rA = aHW * Math.abs(aUx * ux + aUz * uz) + aHL * Math.abs(aWx * ux + aWz * uz);
         var rB = bHW * Math.abs(bUx * ux + bUz * uz) + bHL * Math.abs(bWx * ux + bWz * uz);
@@ -4027,14 +4038,13 @@
       var relX = bx - ax, relZ = bz - az;
       var localU = relX * aUx + relZ * aUz;
       var localW = relX * aWx + relZ * aWz;
-      return {
-        pen: minPen,
-        nx: nx,
-        nz: nz,
-        hitFront: localW < -aHL * 0.45,
-        hitRear: localW > aHL * 0.45,
-        hitSide: Math.abs(localU) > aHW * 0.55 ? (localU < 0 ? -1 : 1) : 0,
-      };
+      _satRes.pen = minPen;
+      _satRes.nx = nx;
+      _satRes.nz = nz;
+      _satRes.hitFront = localW < -aHL * 0.45;
+      _satRes.hitRear = localW > aHL * 0.45;
+      _satRes.hitSide = Math.abs(localU) > aHW * 0.55 ? (localU < 0 ? -1 : 1) : 0;
+      return _satRes;
     }
 
     // Point-vs-OBB helper so walking mechanic & pedestrians match true vehicle body contours
@@ -4056,7 +4066,9 @@
         if (ox < oz) lx = (lx >= 0 ? 1 : -1) * (bHW + cr);
         else lz = (lz >= 0 ? 1 : -1) * (bHL + cr);
       }
-      return { x: bx + lx * c + lz * s, z: bz - lx * s + lz * c };
+      _obbRes.x = bx + lx * c + lz * s;
+      _obbRes.z = bz - lx * s + lz * c;
+      return _obbRes;
     }
 
     function vehRoofY(v, lz) {
@@ -4105,7 +4117,10 @@
           rz += (dzP / dP) * (minP - dP);
         }
       }
-      return { x: rx, z: rz, hit: hit };
+      _colAllRes.x = rx;
+      _colAllRes.z = rz;
+      _colAllRes.hit = hit;
+      return _colAllRes;
     }
 
     function getSupportY(x, z, r, curY) {
@@ -4203,7 +4218,16 @@
           pd.z = pRes.z;
         }
       }
-      return { x: rx, z: rz, hit: hit, hardHit: hardHit, hitFront: hitFront, hitRear: hitRear, hitSide: hitSide, hitX: hitX, hitZ: hitZ };
+      _vehColRes.x = rx;
+      _vehColRes.z = rz;
+      _vehColRes.hit = hit;
+      _vehColRes.hardHit = hardHit;
+      _vehColRes.hitFront = hitFront;
+      _vehColRes.hitRear = hitRear;
+      _vehColRes.hitSide = hitSide;
+      _vehColRes.hitX = hitX;
+      _vehColRes.hitZ = hitZ;
+      return _vehColRes;
     }
 
     function findNearestRideable(x, z, maxDist) {
@@ -4550,12 +4574,12 @@
       getSoundCars: function () { return soundCars; },
       triggerCashierWave: triggerCashierWave,
       getDoorActors: function () {
-        var list = [];
-        for (var i = 0; i < shoppers.length; i++) list.push(shoppers[i]);
+        _doorActorsBuf.length = 0;
+        for (var i = 0; i < shoppers.length; i++) _doorActorsBuf.push(shoppers[i]);
         for (var j = 0; j < peds.length; j++) {
-          if (peds[j] && peds[j].home) list.push(peds[j]);
+          if (peds[j] && peds[j].home) _doorActorsBuf.push(peds[j]);
         }
-        return list;
+        return _doorActorsBuf;
       },
       setMusicBeat: function (level, active) { musicBeat = Math.max(0, Math.min(1, level || 0)); musicActive = !!active; },
       getVehicles: function () { return vehicles; },
