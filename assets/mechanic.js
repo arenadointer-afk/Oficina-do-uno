@@ -10,38 +10,13 @@
   }
   function lerp(a, b, t) { return a + (b - a) * t; }
 
-  // Build clean 11-bone humanoid skeleton matched to /models/player.glb T-pose coords:
-  // Height: 0.00..1.957m | Facing: +Z | Arms: +-X at y=1.545m | Thighs: +-0.105m at y=0.96m
-  function buildAutoSkinnedGlb(gltfScene) {
-    var bones = [];
-    function mkBone(name, parent, x, y, z) {
-      var b = new THREE.Bone();
-      b.name = name;
-      b.position.set(x, y, z);
-      if (parent) parent.add(b);
-      bones.push(b);
-      return b;
-    }
+  // Cached shared auto-skinned geometry templates built once from /models/player.glb
+  // so the player, multiplayer avatars, and ALL NPCs share the exact same GPU buffers!
+  var _sharedGlbCache = null;
 
-    var hips   = mkBone('Hips',   null,  0,      0.98,  0);   // 0
-    var spine  = mkBone('Spine',  hips,  0,      0.14,  0);   // 1 (world y=1.12)
-    var head   = mkBone('Head',   spine, 0,      0.46,  0);   // 2 (world y=1.58)
-    var lArm   = mkBone('LArm',   spine, 0.175,  0.425, 0);   // 3 (world +0.175, 1.545)
-    var lFore  = mkBone('LFore',  lArm,  0.295,  0,     0);   // 4 (world +0.470, 1.545)
-    var rArm   = mkBone('RArm',   spine, -0.175, 0.425, 0);   // 5 (world -0.175, 1.545)
-    var rFore  = mkBone('RFore',  rArm,  -0.295, 0,     0);   // 6 (world -0.470, 1.545)
-    var lThigh = mkBone('LThigh', hips,  0.105, -0.02,  0);   // 7 (world +0.105, 0.96)
-    var lShin  = mkBone('LShin',  lThigh, 0,    -0.46,  0);   // 8 (world +0.105, 0.50)
-    var rThigh = mkBone('RThigh', hips, -0.105, -0.02,  0);   // 9 (world -0.105, 0.96)
-    var rShin  = mkBone('RShin',  rThigh, 0,    -0.46,  0);   // 10 (world -0.105, 0.50)
-    var rHand  = mkBone('RHand',  rFore, -0.270, 0,     0.035); // 11 (world -0.740, 1.545, 0.035 wrist)
-    var rFingers = mkBone('RFingers', rHand, -0.105, 0.008, 0.002); // 12 (world -0.845, 1.553, 0.037 knuckles)
-
-    var skeleton = new THREE.Skeleton(bones);
-    var holder = new THREE.Group();
-    holder.add(hips);
-
-    var outfitMats = { top: null, bottom: null };
+  function _prepareSharedGlbCache(gltfScene) {
+    if (_sharedGlbCache) return _sharedGlbCache;
+    var items = [];
     var meshes = [];
     gltfScene.updateMatrixWorld(true);
     gltfScene.traverse(function (o) {
@@ -75,7 +50,6 @@
           b0 = x >= 0 ? 8 : 10;
           w0 = 1;
         } else if (ax > 0.145 && y > 1.32 && y < 1.72) {
-          // Smooth shoulder -> upper arm -> forearm -> wrist/hand -> curled fingers weights
           var tSh = smoothstep(0.145, 0.24, ax);
           var tEl = smoothstep(0.41, 0.52, ax);
           var zPos = pos.getZ(i);
@@ -83,7 +57,6 @@
           var foreB = x >= 0 ? 4 : 6;
           if (x < 0 && ax > 0.70) {
             var tHand = smoothstep(0.70, 0.77, ax);
-            // Curl the 4 fingers (z < 0.102) while leaving thumb braced on rHand
             if (ax > 0.82 && zPos < 0.102) {
               var tFing = smoothstep(0.82, 0.865, ax);
               b0 = 12; w0 = tFing;
@@ -100,7 +73,6 @@
             b1 = 1;    w1 = 1 - tSh;
           }
         } else if (y < 1.03) {
-          // Smooth hips -> thigh -> shin/knee weights with soft midline cross-blend (no crotch tear!)
           var legB = x >= 0 ? 7 : 9;
           var otherLegB = x >= 0 ? 9 : 7;
           var shinB = x >= 0 ? 8 : 10;
@@ -130,7 +102,6 @@
           b1 = 0; w1 = 1 - tSp;
         }
 
-        // Normalize
         var sum = w0 + w1 || 1;
         skinIdx[i * 4]     = b0;
         skinIdx[i * 4 + 1] = b1;
@@ -144,25 +115,118 @@
 
       geo.setAttribute('skinIndex', new THREE.Uint16BufferAttribute(skinIdx, 4));
       geo.setAttribute('skinWeight', new THREE.Float32BufferAttribute(skinWt, 4));
+      // Generous sphere covering any animated walk/run/sit/jump pose so off-screen NPCs frustum-cull!
+      geo.boundingSphere = new THREE.Sphere(new THREE.Vector3(0, 1.0, 0), 2.35);
 
-      var mat = src.material ? src.material.clone() : new THREE.MeshStandardMaterial({ color: 0xc28e6b, roughness: 0.72 });
-      // Ensure PBR roughness looks crisp under ACES sunset & night lights
-      if (mat.isMeshStandardMaterial) {
-        if (mat.roughness < 0.35 && !/eye/.test(mName)) mat.roughness = 0.58;
-        if (/eye/.test(mName)) mat.roughness = 0.14;
+      var baseMat = src.material ? src.material.clone() : new THREE.MeshStandardMaterial({ color: 0xc28e6b, roughness: 0.72 });
+      if (baseMat.isMeshStandardMaterial) {
+        if (baseMat.roughness < 0.35 && !/eye/.test(mName)) baseMat.roughness = 0.58;
+        if (/eye/.test(mName)) baseMat.roughness = 0.14;
+        if (typeof baseMat.envMapIntensity === 'number') baseMat.envMapIntensity = 0.96;
       }
-      if (/outfit_top/.test(mName)) outfitMats.top = mat;
-      if (/outfit_bottom/.test(mName)) outfitMats.bottom = mat;
 
-      var _mPerf = window.__UNO_PERF || {};
-      var _mFast = !!(_mPerf.isMobile || _mPerf.isSoftwareGl ||
-        /Android|iPhone|iPad|iPod/i.test(navigator.userAgent) ||
-        (window.matchMedia && window.matchMedia('(pointer: coarse)').matches));
-      var sk = new THREE.SkinnedMesh(geo, mat);
-      sk.name = src.name;
-      sk.castShadow = !_mFast && !/eye|teeth|lash/.test(mName);
-      sk.receiveShadow = !_mFast;
-      sk.frustumCulled = false;
+      items.push({
+        name: src.name,
+        mName: mName,
+        geo: geo,
+        baseMat: baseMat,
+        isTop: /outfit_top/.test(mName),
+        isBottom: /outfit_bottom/.test(mName),
+        noShadow: /eye|teeth|lash/.test(mName),
+        isMicro: /teeth|lash/.test(mName),
+      });
+    }
+
+    _sharedGlbCache = items;
+    return items;
+  }
+
+  // Build lightweight outfit-material cache so repeated NPC colors reuse GPU shader programs
+  var _npcMatPool = { top: {}, bottom: {} };
+  function _getPooledOutfitMat(kind, baseMat, hex, blendAmt) {
+    var key = String(hex);
+    var pool = _npcMatPool[kind];
+    if (pool && pool[key]) return pool[key];
+    var m = baseMat.clone();
+    if (m.color) {
+      m.color.setHex(hex).lerp(new THREE.Color(0xffffff), blendAmt);
+    }
+    if (pool) pool[key] = m;
+    return m;
+  }
+
+  // Build clean 13-bone humanoid skeleton matched to /models/player.glb T-pose coords:
+  // Height: 0.00..1.957m | Facing: +Z | Arms: +-X at y=1.545m | Thighs: +-0.105m at y=0.96m
+  // opts: { heightScale, weightScale, topColor, bottomColor, shareNonOutfitMats, poolOutfitMats, disableShadow }
+  function buildAutoSkinnedGlb(gltfScene, opts) {
+    var o = opts || {};
+    var bones = [];
+    function mkBone(name, parent, x, y, z) {
+      var b = new THREE.Bone();
+      b.name = name;
+      b.position.set(x, y, z);
+      if (parent) parent.add(b);
+      bones.push(b);
+      return b;
+    }
+
+    var hips     = mkBone('Hips',     null,   0,      0.98,  0);     // 0
+    var spine    = mkBone('Spine',    hips,   0,      0.14,  0);     // 1
+    var head     = mkBone('Head',     spine,  0,      0.46,  0);     // 2
+    var lArm     = mkBone('LArm',     spine,  0.175,  0.425, 0);     // 3
+    var lFore    = mkBone('LFore',    lArm,   0.295,  0,     0);     // 4
+    var rArm     = mkBone('RArm',     spine, -0.175,  0.425, 0);     // 5
+    var rFore    = mkBone('RFore',    rArm,  -0.295,  0,     0);     // 6
+    var lThigh   = mkBone('LThigh',   hips,   0.105, -0.02,  0);     // 7
+    var lShin    = mkBone('LShin',    lThigh, 0,     -0.46,  0);     // 8
+    var rThigh   = mkBone('RThigh',   hips,  -0.105, -0.02,  0);     // 9
+    var rShin    = mkBone('RShin',    rThigh, 0,     -0.46,  0);     // 10
+    var rHand    = mkBone('RHand',    rFore, -0.270,  0,     0.035); // 11
+    var rFingers = mkBone('RFingers', rHand, -0.105,  0.008, 0.002); // 12
+
+    var skeleton = new THREE.Skeleton(bones);
+    var holder = new THREE.Group();
+    holder.add(hips);
+
+    var outfitMats = { top: null, bottom: null };
+    var items = _prepareSharedGlbCache(gltfScene);
+
+    var _mPerf = window.__UNO_PERF || {};
+    var _mFast = !!(_mPerf.isMobile || _mPerf.isSoftwareGl ||
+      /Android|iPhone|iPad|iPod/i.test(navigator.userAgent) ||
+      (window.matchMedia && window.matchMedia('(pointer: coarse)').matches));
+    var allowShadow = !_mFast && !o.disableShadow;
+
+    var skipMicro = !!o.disableShadow; // Skip 36k hidden teeth/eyelashes verts on NPCs!
+    for (var ii = 0; ii < items.length; ii++) {
+      var it = items[ii];
+      if (skipMicro && it.isMicro) continue;
+      var mat;
+      if (it.isTop) {
+        if (o.poolOutfitMats && o.topColor != null) {
+          mat = _getPooledOutfitMat('top', it.baseMat, o.topColor, 0.28);
+        } else {
+          mat = it.baseMat.clone();
+          if (o.topColor != null && mat.color) mat.color.setHex(o.topColor).lerp(new THREE.Color(0xffffff), 0.30);
+        }
+        outfitMats.top = mat;
+      } else if (it.isBottom) {
+        if (o.poolOutfitMats && o.bottomColor != null) {
+          mat = _getPooledOutfitMat('bottom', it.baseMat, o.bottomColor, 0.22);
+        } else {
+          mat = it.baseMat.clone();
+          if (o.bottomColor != null && mat.color) mat.color.setHex(o.bottomColor).lerp(new THREE.Color(0xffffff), 0.22);
+        }
+        outfitMats.bottom = mat;
+      } else {
+        mat = o.shareNonOutfitMats ? it.baseMat : it.baseMat.clone();
+      }
+
+      var sk = new THREE.SkinnedMesh(it.geo, mat);
+      sk.name = it.name;
+      sk.castShadow = allowShadow && !it.noShadow;
+      sk.receiveShadow = allowShadow;
+      sk.frustumCulled = true;
       sk.bind(skeleton);
       holder.add(sk);
     }
@@ -170,9 +234,13 @@
     // Bind matrices once in clean identity rest T-pose before applying holder orientation/scale!
     holder.updateMatrixWorld(true);
     skeleton.calculateInverses();
-    // Avatar meshes face +Z; rotate 180 deg so front faces -Z (game forward!) and scale 1.957m -> ~1.76m
+
+    // Avatar meshes face +Z; rotate 180 deg so front faces -Z (game forward!)
+    // Height & weight scaling preserves ground contact at y=0 (origin is between feet)
+    var hScale = (typeof o.heightScale === 'number' && o.heightScale > 0.3) ? o.heightScale : 1.0;
+    var wScale = (typeof o.weightScale === 'number' && o.weightScale > 0.5) ? o.weightScale : 1.0;
     holder.rotation.y = Math.PI;
-    holder.scale.setScalar(0.90);
+    holder.scale.set(0.90 * wScale, 0.90 * hScale, 0.90 * wScale);
 
     return {
       holder: holder,
@@ -183,10 +251,20 @@
         lThigh: lThigh, lShin: lShin, rThigh: rThigh, rShin: rShin,
       },
       outfitMats: outfitMats,
+      heightScale: hScale,
+      weightScale: wScale,
     };
   }
   window.buildAutoSkinnedGlb = buildAutoSkinnedGlb;
   window._playerGlbWaiters = window._playerGlbWaiters || [];
+  window.onPlayerGlbReady = function (cb) {
+    if (typeof cb !== 'function') return;
+    if (window._sharedPlayerGlbScene) {
+      try { cb(window._sharedPlayerGlbScene); } catch (_e) {}
+    } else {
+      window._playerGlbWaiters.push(cb);
+    }
+  };
 
   function createMechanic(scene, tex) {
     var root = new THREE.Group();

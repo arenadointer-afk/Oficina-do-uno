@@ -32,6 +32,35 @@
     return t;
   }
 
+  function makeNormalFromHeight(hArr, s, strength) {
+    const nc = makeCanvas(s, s);
+    const nctx = nc.getContext('2d');
+    const nimg = nctx.createImageData(s, s);
+    const st = strength || 2.2;
+    for (let y = 0; y < s; y++) {
+      const ym = (y - 1 + s) % s;
+      const yp = (y + 1) % s;
+      for (let x = 0; x < s; x++) {
+        const xm = (x - 1 + s) % s;
+        const xp = (x + 1) % s;
+        const tl = hArr[ym * s + xm], tc = hArr[ym * s + x], tr = hArr[ym * s + xp];
+        const ml = hArr[y * s + xm],                         mr = hArr[y * s + xp];
+        const bl = hArr[yp * s + xm], bc = hArr[yp * s + x], br = hArr[yp * s + xp];
+        const dx = (tr + 2 * mr + br - (tl + 2 * ml + bl)) * st;
+        const dy = (bl + 2 * bc + br - (tl + 2 * tc + tr)) * st;
+        const dz = 1.0;
+        const inv = 1.0 / Math.sqrt(dx * dx + dy * dy + dz * dz);
+        const i = (y * s + x) * 4;
+        nimg.data[i] = Math.round((-dx * inv * 0.5 + 0.5) * 255);
+        nimg.data[i + 1] = Math.round((-dy * inv * 0.5 + 0.5) * 255);
+        nimg.data[i + 2] = Math.round((dz * inv * 0.5 + 0.5) * 255);
+        nimg.data[i + 3] = 255;
+      }
+    }
+    nctx.putImageData(nimg, 0, 0);
+    return nc;
+  }
+
   function makeAsphalt(aniso, isFastMode) {
     const s = isFastMode ? 256 : 512;
     const c = makeCanvas(s, s);
@@ -43,35 +72,48 @@
     const img = ctx.createImageData(s, s);
     const rimg = rctx.createImageData(s, s);
     const bimg = bctx.createImageData(s, s);
+    const hArr = new Float32Array(s * s);
 
     for (let y = 0; y < s; y++) {
-      // Subtle longitudinal tire wear bands (darkened, slightly smoother)
+      // Longitudinal tire-polished wheel tracks
       const u = xBand(y, s);
       for (let x = 0; x < s; x++) {
-        const g1 = hash2(x >> 2, y >> 2, 11);
-        const g2 = hash2(x, y, 29);
-        const macro = Math.sin(x * 0.025) * Math.cos(y * 0.021) * 0.5 + 0.5;
-        const puddleNoise = Math.sin(x * 0.017 + 1.1) * Math.sin(y * 0.019 - 0.7) * 0.5 + 0.5;
-        const dampSpot = puddleNoise > 0.74 ? Math.min(1, (puddleNoise - 0.74) / 0.16) : 0;
-        const wear = u * (0.5 + 0.5 * Math.sin(x * 0.012));
-        // Dark weathered asphalt (calibrated so ACES Filmic highlights never wash out)
-        const baseLum = 27 + macro * 12 + g1 * 11 + g2 * 10 - wear * 6 - dampSpot * 9;
-        const lum = Math.max(16, Math.min(82, Math.round(baseLum)));
+        // Multi-scale granite mineral aggregate speckles + subtle bitumen mottling
+        const g4 = hash2(x >> 2, y >> 2, 11);
+        const g2 = hash2(x >> 1, y >> 1, 17);
+        const g1 = hash2(x, y, 29);
+        const speck = hash2(x, y, 131);
+        const mineral = speck > 0.965 ? 28 : (speck > 0.91 ? 14 : (speck < 0.06 ? -10 : 0));
+        const warmChip = speck > 0.975 ? 1 : 0;
+
+        // Seamless periodic macro weathering (zero tiling seams!)
+        const tx = (x / s) * Math.PI * 2;
+        const ty = (y / s) * Math.PI * 2;
+        const macro = Math.sin(tx * 2 + Math.cos(ty * 2)) * 0.35 + Math.cos(ty * 3 - Math.sin(tx)) * 0.35 + 0.5;
+        const puddleNoise = Math.sin(tx + 1.1) * Math.sin(ty * 2 - 0.7) * 0.5 + 0.5;
+        const dampSpot = puddleNoise > 0.76 ? Math.min(1, (puddleNoise - 0.76) / 0.16) : 0;
+        const wear = u * (0.55 + 0.45 * Math.sin(tx * 2));
+
+        // Realistic mid-dark grey asphalt (calibrated for ACESFilmic + HDR sky reflections)
+        const baseLum = 44 + macro * 15 + g4 * 12 + g2 * 10 + g1 * 12 + mineral - wear * 11 - dampSpot * 14;
+        const lum = Math.max(22, Math.min(126, Math.round(baseLum)));
         const i = (y * s + x) * 4;
-        img.data[i] = lum;
-        img.data[i + 1] = lum + 1;
-        img.data[i + 2] = lum + 3 + Math.round(dampSpot * 3);
+        img.data[i] = Math.min(140, lum + (warmChip ? 7 : 1));
+        img.data[i + 1] = lum + (warmChip ? 3 : 1);
+        img.data[i + 2] = Math.min(142, lum + (warmChip ? -1 : 4) + Math.round(dampSpot * 4));
         img.data[i + 3] = 255;
 
-        // Roughness: dry matte ~205..242 vs damp/worn slick ~62..135
-        const rv = Math.max(55, Math.min(248, Math.round(202 + g2 * 38 - macro * 18 - wear * 34 - dampSpot * 130)));
+        // Roughness: crisp dry crushed stone (195..245) vs polished tire ruts / damp spots (68..140)
+        const rv = Math.max(58, Math.min(250, Math.round(210 + g1 * 32 - macro * 14 - wear * 46 - dampSpot * 125 - (mineral > 12 ? 22 : 0))));
         rimg.data[i] = rv;
         rimg.data[i + 1] = rv;
         rimg.data[i + 2] = rv;
         rimg.data[i + 3] = 255;
 
-        // Micro-aggregate height / bump map (flattened inside damp puddle pools!)
-        const bv = Math.max(0, Math.min(255, Math.round(128 + (g1 - 0.5) * 70 + (g2 - 0.5) * 65 * (1 - dampSpot * 0.85))));
+        // Normalized heightfield for both bump & tangent-space normalMap
+        const hVal = Math.max(0, Math.min(1, 0.48 + (g4 - 0.5) * 0.18 + (g2 - 0.5) * 0.24 + (g1 - 0.5) * 0.34 * (1 - dampSpot * 0.78) + (mineral * 0.008)));
+        hArr[y * s + x] = hVal;
+        const bv = Math.round(hVal * 255);
         bimg.data[i] = bv;
         bimg.data[i + 1] = bv;
         bimg.data[i + 2] = bv;
@@ -82,30 +124,55 @@
     rctx.putImageData(rimg, 0, 0);
     bctx.putImageData(bimg, 0, 0);
 
-    // Subtle worn dark tar micro-fissures (mirrored into bump map for real 3D groove shading)
-    ctx.strokeStyle = 'rgba(10, 11, 14, 0.58)';
-    ctx.lineWidth = 1.6;
-    bctx.strokeStyle = 'rgba(18, 18, 18, 0.80)';
-    bctx.lineWidth = 2.0;
-    for (let k = 0; k < 8; k++) {
+    // Realistic repaired rectangular dark tar patch (subtle road realism!)
+    for (let pi = 0; pi < 2; pi++) {
+      const px = Math.round(hash2(pi, 7, 199) * (s * 0.6) + s * 0.12);
+      const py = Math.round(hash2(pi, 9, 199) * (s * 0.6) + s * 0.12);
+      const pw = Math.round(s * (0.14 + hash2(pi, 3, 199) * 0.12));
+      const ph = Math.round(s * (0.09 + hash2(pi, 5, 199) * 0.08));
+      ctx.fillStyle = 'rgba(26, 28, 33, 0.38)';
+      ctx.fillRect(px, py, pw, ph);
+      ctx.strokeStyle = 'rgba(14, 15, 18, 0.52)';
+      ctx.lineWidth = 2.0;
+      ctx.strokeRect(px, py, pw, ph);
+      rctx.fillStyle = 'rgba(115, 115, 115, 0.45)';
+      rctx.fillRect(px, py, pw, ph);
+    }
+
+    // Tar-sealed cracks carved into albedo, roughness, bump & heightfield
+    ctx.strokeStyle = 'rgba(14, 15, 18, 0.66)';
+    ctx.lineWidth = 1.8;
+    rctx.strokeStyle = 'rgba(78, 78, 78, 0.65)';
+    rctx.lineWidth = 2.6;
+    bctx.strokeStyle = 'rgba(22, 22, 22, 0.85)';
+    bctx.lineWidth = 2.2;
+    for (let k = 0; k < 10; k++) {
       let cx = hash2(k, 1, 88) * s;
       let cy = hash2(k, 2, 88) * s;
       ctx.beginPath(); ctx.moveTo(cx, cy);
+      rctx.beginPath(); rctx.moveTo(cx, cy);
       bctx.beginPath(); bctx.moveTo(cx, cy);
       for (let p = 0; p < 12; p++) {
-        cx += (hash2(k * 20 + p, 3, 88) - 0.5) * 30;
-        cy += (hash2(k * 20 + p, 4, 88) - 0.42) * 28;
+        cx += (hash2(k * 20 + p, 3, 88) - 0.5) * 32;
+        cy += (hash2(k * 20 + p, 4, 88) - 0.42) * 30;
         ctx.lineTo(cx, cy);
+        rctx.lineTo(cx, cy);
         bctx.lineTo(cx, cy);
+        const ix = ((Math.round(cx) % s) + s) % s;
+        const iy = ((Math.round(cy) % s) + s) % s;
+        hArr[iy * s + ix] *= 0.25;
       }
       ctx.stroke();
+      rctx.stroke();
       bctx.stroke();
     }
 
+    const nc = makeNormalFromHeight(hArr, s, 2.4);
     return {
       map: makeTex(c, 1, 1, true, aniso),
       roughnessMap: makeTex(r, 1, 1, false, aniso),
       bumpMap: makeTex(b, 1, 1, false, aniso),
+      normalMap: makeTex(nc, 1, 1, false, aniso),
     };
   }
 
@@ -195,18 +262,36 @@
     const s = 256;
     const c = makeCanvas(s, s);
     const ctx = c.getContext('2d');
-    ctx.fillStyle = '#6f3220';
-    ctx.fillRect(0, 0, s, s);
-    for (let y = 0; y < s; y += 24) {
-      ctx.fillStyle = 'rgba(20,8,4,0.34)';
-      ctx.fillRect(0, y, s, 4);
-      for (let x = 0; x < s; x += 18) {
-        const t = hash2(x, y, 501);
-        ctx.fillStyle = t > 0.5 ? 'rgba(180,95,55,0.28)' : 'rgba(60,22,12,0.25)';
-        ctx.fillRect(x + 2, y + 4, 14, 18);
+    const img = ctx.createImageData(s, s);
+    const hArr = new Float32Array(s * s);
+    const cols = 12, rows = 8;
+    for (let y = 0; y < s; y++) {
+      const rv = ((y / s) * rows) % 1;
+      const ri = Math.floor((y / s) * rows);
+      for (let x = 0; x < s; x++) {
+        const cu = ((x / s) * cols) % 1;
+        const ci = Math.floor((x / s) * cols);
+        // Curved barrel clay tile ridge profile (Brazilian telha colonial)
+        const arch = Math.sin(cu * Math.PI);
+        const lip = rv > 0.88 ? 0.35 : (0.65 + rv * 0.35);
+        const tileVar = (hash2(ci, ri, 501) - 0.5) * 24;
+        const grit = (hash2(x, y, 509) - 0.5) * 10;
+        const hVal = Math.max(0, Math.min(1, arch * 0.72 * lip + (rv < 0.08 ? -0.18 : 0.10)));
+        hArr[y * s + x] = hVal;
+        const shade = 0.62 + arch * 0.44 - (rv > 0.86 ? 0.32 : 0) + (ri % 2) * 0.03;
+        const i = (y * s + x) * 4;
+        img.data[i] = Math.max(40, Math.min(210, Math.round((138 + tileVar + grit) * shade)));
+        img.data[i + 1] = Math.max(20, Math.min(130, Math.round((64 + tileVar * 0.55 + grit * 0.6) * shade)));
+        img.data[i + 2] = Math.max(14, Math.min(95, Math.round((42 + tileVar * 0.35 + grit * 0.4) * shade)));
+        img.data[i + 3] = 255;
       }
     }
-    return makeTex(c, 3, 2, true, aniso);
+    ctx.putImageData(img, 0, 0);
+    const nc = makeNormalFromHeight(hArr, s, 2.8);
+    return {
+      map: makeTex(c, 3, 2, true, aniso),
+      normalMap: makeTex(nc, 3, 2, false, aniso),
+    };
   }
 
   function makeGrass(aniso) {
@@ -451,11 +536,13 @@
       const a = Math.min(8, aniso || 4);
       const isFast = !!fastMode;
       const grassPack = makeGrass(a);
+      const roofPack = makeTileRoof(a);
       return {
         asphalt: makeAsphalt(a, isFast),
         concrete: makeConcrete(a, false, isFast),
         shopFloor: makeConcrete(a, true, isFast),
-        roof: makeTileRoof(a),
+        roof: roofPack.map,
+        roofNormal: roofPack.normalMap,
         grass: grassPack.map,
         grassBump: grassPack.bumpMap,
         wallBump: makeWallBump(a),

@@ -61,18 +61,18 @@
     // === PBR Materials ===
     var paintMat = isFastUno
       ? new THREE.MeshStandardMaterial({
-          color: 0x5E1418,
-          metalness: 0.62,
-          roughness: 0.24,
-          envMapIntensity: 1.05,
+          color: 0x6b141a,
+          metalness: 0.66,
+          roughness: 0.21,
+          envMapIntensity: 1.15,
         })
       : new THREE.MeshPhysicalMaterial({
-          color: 0x5E1418,
-          metalness: 0.68,
-          roughness: 0.22,
+          color: 0x6b141a,
+          metalness: 0.72,
+          roughness: 0.19,
           clearcoat: 1.0,
-          clearcoatRoughness: 0.075,
-          envMapIntensity: 1.38,
+          clearcoatRoughness: 0.06,
+          envMapIntensity: 1.52,
         });
     var bumperMat = new THREE.MeshStandardMaterial({ color: 0x1b1d20, roughness: 0.88, metalness: 0.04 });
     var darkBayMat = new THREE.MeshStandardMaterial({ color: 0x17181b, roughness: 0.90, metalness: 0.15 });
@@ -414,27 +414,37 @@
               var mName = String(mat.name || '');
               var cName = String(child.name || '');
               if (wheelRegex.test(mName) || wheelRegex.test(cName)) return mat;
-              if (glassRegex.test(mName) || glassRegex.test(cName)) return mat;
+              if (glassRegex.test(mName) || glassRegex.test(cName) || (mat.transmission && mat.transmission > 0)) {
+                var gMat = mat.clone();
+                if ('transmission' in gMat) gMat.transmission = 0;
+                gMat.transparent = true;
+                gMat.opacity = Math.min(gMat.opacity || 0.42, 0.45);
+                gMat.roughness = 0.06;
+                gMat.depthWrite = false;
+                gMat.side = THREE.DoubleSide;
+                if (typeof gMat.envMapIntensity === 'number') gMat.envMapIntensity = 1.3;
+                return gMat;
+              }
               if (bodyPaintRegex.test(mName) || bodyPaintRegex.test(cName)) {
                 paintedCount++;
                 return isFastUno
                   ? new THREE.MeshStandardMaterial({
-                      color: 0x5E1418,
-                      metalness: 0.62,
-                      roughness: 0.24,
+                      color: 0x6b141a,
+                      metalness: 0.66,
+                      roughness: 0.21,
                       normalMap: mat.normalMap || null,
                       side: THREE.DoubleSide,
-                      envMapIntensity: 1.05,
+                      envMapIntensity: 1.15,
                     })
                   : new THREE.MeshPhysicalMaterial({
-                      color: 0x5E1418,
-                      metalness: 0.68,
-                      roughness: 0.22,
+                      color: 0x6b141a,
+                      metalness: 0.72,
+                      roughness: 0.19,
                       clearcoat: 1.0,
-                      clearcoatRoughness: 0.075,
+                      clearcoatRoughness: 0.06,
                       normalMap: mat.normalMap || null,
                       side: THREE.DoubleSide,
-                      envMapIntensity: 1.38,
+                      envMapIntensity: 1.52,
                     });
               }
               return mat;

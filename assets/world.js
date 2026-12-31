@@ -155,7 +155,7 @@
     var activeSunDir = new THREE.Vector3(0.65, 0.35, -0.66).normalize();
     var activeMoonDir = new THREE.Vector3(-0.65, 0.45, 0.60).normalize();
 
-    var skyGeo = new THREE.SphereGeometry(280, 24, 14);
+    var skyGeo = new THREE.SphereGeometry(280, 32, 18);
     var skyMat = new THREE.ShaderMaterial({
       side: THREE.BackSide,
       depthWrite: false,
@@ -163,9 +163,9 @@
       uniforms: {
         uSunDir: { value: activeSunDir.clone() },
         uMoonDir: { value: activeMoonDir.clone() },
-        uZenith: { value: new THREE.Color(0x2a5b9c) },
-        uMidSky: { value: new THREE.Color(0x6fa1cc) },
-        uHorizon: { value: new THREE.Color(0xe8c499) },
+        uZenith: { value: new THREE.Color(0x1453b8) },
+        uMidSky: { value: new THREE.Color(0x4e94e3) },
+        uHorizon: { value: new THREE.Color(0xcbe4f7) },
         uSunVis: { value: 1.0 },
         uMoonVis: { value: 0.0 },
         uRain: { value: 0.0 },
@@ -204,13 +204,13 @@
         '    u.y',
         '  );',
         '}',
-        'float fbm3(vec2 p) {',
-        '  float v = 0.0, a = 0.52;',
+        'float fbmCloud(vec2 p) {',
+        '  float v = 0.0, a = 0.54;',
         '  mat2 rot = mat2(0.80, -0.60, 0.60, 0.80);',
-        _wFast ? '  for (int i = 0; i < 2; i++) {' : '  for (int i = 0; i < 3; i++) {',
+        _wFast ? '  for (int i = 0; i < 3; i++) {' : '  for (int i = 0; i < 4; i++) {',
         '    v += a * vnoise(p);',
-        '    p = rot * p * 2.07 + vec2(13.7, 7.3);',
-        '    a *= 0.48;',
+        '    p = rot * p * 2.04 + vec2(11.3, 6.7);',
+        '    a *= 0.49;',
         '  }',
         '  return v;',
         '}',
@@ -219,43 +219,51 @@
         '  float e = max(0.0, d.y);',
         '  vec3 sDir = normalize(uSunDir);',
         '  vec3 mDir = normalize(uMoonDir);',
-        '  // Rayleigh vertical atmospheric gradient + subtle horizon optical depth',
-        '  float rayleighCurve = pow(e, 0.58);',
-        '  vec3 col = mix(uHorizon, uMidSky, smoothstep(0.0, 0.30, rayleighCurve));',
-        '  col = mix(col, uZenith, smoothstep(0.28, 0.92, e));',
-        '  float horizonBand = exp(-e * 8.5);',
-        '  col = mix(col, uHorizon * 1.08, horizonBand * 0.42);',
-        '  // Mie forward scattering aureole around the sun + crisp HDR solar disc',
-        '  float sunCos = max(0.0, dot(d, sDir));',
-        '  float g = 0.72;',
-        '  float miePhase = (1.0 - g * g) / pow(max(0.08, 1.0 + g * g - 2.0 * g * sunCos), 1.5);',
+        '  // HDR Rayleigh atmospheric scattering gradient with crisp optical depth',
+        '  float optDepth = pow(e, 0.50);',
+        '  vec3 col = mix(uHorizon * 1.15, uMidSky * 1.05, smoothstep(0.0, 0.34, optDepth));',
+        '  col = mix(col, uZenith * 0.96, smoothstep(0.24, 0.90, e));',
+        '  // Luminous golden-hour horizon scattering band',
         '  float clearF = 1.0 - uRain * 0.78;',
-        '  float warmSunset = 1.0 - smoothstep(0.05, 0.48, max(0.0, sDir.y));',
-        '  vec3 mieTint = mix(vec3(1.0, 0.90, 0.72), vec3(1.0, 0.56, 0.24), warmSunset);',
-        '  col += mieTint * (miePhase * 0.085 + pow(sunCos, 9.0) * 0.28) * uSunVis * clearF;',
-        '  col += vec3(1.0, 0.92, 0.74) * smoothstep(0.9972, 0.9991, sunCos) * 2.15 * uSunVis * clearF;',
-        '  // Subtle moon glow',
+        '  float warmSunset = 1.0 - smoothstep(0.04, 0.52, max(0.0, sDir.y));',
+        '  float horizonGlow = exp(-e * 7.2);',
+        '  vec3 horizonTint = mix(uHorizon * 1.12, vec3(1.45, 0.72, 0.34), warmSunset * 0.65);',
+        '  col = mix(col, horizonTint, horizonGlow * 0.50 * (0.55 + 0.45 * clearF));',
+        '  // HDR Henyey-Greenstein Mie forward scattering + solar corona & disc (> 1.0 radiance!)',
+        '  float sunCos = max(0.0, dot(d, sDir));',
+        '  float g = 0.76;',
+        '  float mie = (1.0 - g * g) / pow(max(0.06, 1.0 + g * g - 2.0 * g * sunCos), 1.5);',
+        '  vec3 sunColor = mix(vec3(1.6, 1.42, 1.12), vec3(1.85, 0.92, 0.42), warmSunset);',
+        '  col += sunColor * (mie * 0.095 + pow(sunCos, 10.0) * 0.34 + pow(sunCos, 64.0) * 0.75) * uSunVis * clearF;',
+        '  col += vec3(3.4, 3.0, 2.3) * smoothstep(0.9978, 0.9993, sunCos) * uSunVis * clearF;',
+        '  // Night moon aureole',
         '  float moonCos = max(0.0, dot(d, mDir));',
-        '  col += vec3(0.55, 0.68, 0.95) * pow(moonCos, 12.0) * 0.28 * uMoonVis * (1.0 - uRain * 0.55);',
-        '  // Lightweight procedural volumetric clouds reacting to sun/moon lighting & rain',
-        '  if (d.y > 0.025) {',
-        '    vec2 cUv = (d.xz / (d.y + 0.17)) * 1.15 + vec2(uTime * 0.011, uTime * 0.004);',
-        '    float n = fbm3(cUv);',
-        '    float cov = mix(0.54, 0.28, uRain);',
-        '    float cDens = smoothstep(cov, cov + 0.28, n);',
-        '    float cHorizonFade = smoothstep(0.025, 0.20, d.y);',
-        '    float cAlpha = cDens * cHorizonFade * mix(0.68, 0.88, uRain);',
-        '    float sunLight = pow(sunCos, 3.0) * 0.55 + 0.45;',
-        '    float silverRim = smoothstep(0.65, 0.98, sunCos) * (1.0 - cDens * 0.65) * 0.75;',
-        '    vec3 dayCloud = mix(vec3(0.66, 0.73, 0.82), vec3(1.0, 0.95, 0.88), sunLight);',
-        '    dayCloud = mix(dayCloud, vec3(1.0, 0.66, 0.42), warmSunset * 0.62 * sunLight);',
-        '    dayCloud += mieTint * silverRim * uSunVis * clearF;',
-        '    vec3 nightCloud = mix(uZenith * 1.35, vec3(0.20, 0.25, 0.36), 0.45) + vec3(0.45, 0.56, 0.78) * pow(moonCos, 4.0) * 0.22 * uMoonVis;',
+        '  col += vec3(0.45, 0.62, 1.0) * (pow(moonCos, 14.0) * 0.34 + pow(moonCos, 80.0) * 0.45) * uMoonVis * (1.0 - uRain * 0.55);',
+        '  // Multi-layered volumetric HDR cumulus clouds with lit tops & shaded bases',
+        '  if (d.y > 0.02) {',
+        '    vec2 cUv = (d.xz / (d.y + 0.16)) * 1.18 + vec2(uTime * 0.010, uTime * 0.004);',
+        '    float n = fbmCloud(cUv);',
+        '    float nSun = fbmCloud(cUv + sDir.xz * 0.12);',
+        '    float cov = mix(0.50, 0.25, uRain);',
+        '    float cDens = smoothstep(cov, cov + 0.26, n);',
+        '    float cShade = clamp(0.42 + (n - nSun) * 2.4 + pow(sunCos, 2.5) * 0.45, 0.0, 1.0);',
+        '    float cHorizonFade = smoothstep(0.02, 0.18, d.y);',
+        '    float cAlpha = cDens * cHorizonFade * mix(0.76, 0.92, uRain);',
+        '    float silverRim = smoothstep(0.60, 0.98, sunCos) * (1.0 - cDens * 0.58) * 1.15;',
+        '    vec3 cloudShadow = mix(vec3(0.48, 0.58, 0.74), vec3(0.56, 0.38, 0.36), warmSunset * 0.65);',
+        '    vec3 cloudLit = mix(vec3(1.28, 1.24, 1.18), vec3(1.52, 0.86, 0.50), warmSunset * 0.72);',
+        '    vec3 dayCloud = mix(cloudShadow, cloudLit, cShade);',
+        '    dayCloud += sunColor * silverRim * 0.42 * uSunVis * clearF;',
+        '    // High wispy cirrus streak layer',
+        '    vec2 wUv = (d.xz / (d.y + 0.28)) * 0.62 + vec2(-uTime * 0.005, uTime * 0.002);',
+        '    float cirrus = smoothstep(0.62, 0.85, fbmCloud(wUv * vec2(1.9, 0.8))) * 0.24 * cHorizonFade * clearF;',
+        '    col = mix(col, mix(uHorizon * 1.15, cloudLit, 0.6), cirrus * uSunVis);',
+        '    vec3 nightCloud = mix(uZenith * 1.35, vec3(0.18, 0.24, 0.38), 0.48) + vec3(0.45, 0.58, 0.88) * pow(moonCos, 5.0) * 0.24 * uMoonVis;',
         '    vec3 cCol = mix(nightCloud, dayCloud, clamp(uSunVis * 1.25 + 0.12 * (1.0 - uMoonVis), 0.0, 1.0));',
-        '    cCol = mix(cCol, mix(vec3(0.28, 0.32, 0.38), uHorizon * 0.9, 0.35), uRain * 0.76);',
+        '    cCol = mix(cCol, mix(vec3(0.24, 0.28, 0.35), uHorizon * 0.85, 0.38), uRain * 0.78);',
         '    col = mix(col, cCol, cAlpha);',
         '  }',
-        '  if (d.y < 0.0) col = mix(uHorizon * 0.50, vec3(0.06, 0.07, 0.09), clamp(-d.y * 4.0, 0.0, 1.0));',
+        '  if (d.y < 0.0) col = mix(uHorizon * 0.58, vec3(0.08, 0.09, 0.11), clamp(-d.y * 4.0, 0.0, 1.0));',
         '  gl_FragColor = vec4(col, 1.0);',
         '}',
       ].join('\n'),
@@ -302,21 +310,36 @@
     var starPoints = new THREE.Points(starGeo, starMat);
     skyMesh.add(starPoints);
 
-    // Lightweight PMREM environment map for clearcoat paint & wet road glints
-    try {
-      var envScene = new THREE.Scene();
-      envScene.add(new THREE.Mesh(new THREE.SphereGeometry(20, 12, 8), skyMat));
-      var gPlane = new THREE.Mesh(
-        new THREE.PlaneGeometry(50, 50),
-        new THREE.MeshBasicMaterial({ color: 0x261c18 })
-      );
-      gPlane.rotation.x = -Math.PI / 2;
-      gPlane.position.y = -3;
-      envScene.add(gPlane);
-      var pmrem = new THREE.PMREMGenerator(renderer);
-      scene.environment = pmrem.fromScene(envScene, 0.04).texture;
-      pmrem.dispose();
-    } catch (_e) {}
+    // Dynamic HDR PMREM environment map (re-bakes gently when sun/weather shifts)
+    var envScene = new THREE.Scene();
+    envScene.add(new THREE.Mesh(new THREE.SphereGeometry(20, 16, 10), skyMat));
+    var envGround = new THREE.Mesh(
+      new THREE.PlaneGeometry(50, 50),
+      new THREE.MeshBasicMaterial({ color: 0x3b352c })
+    );
+    envGround.rotation.x = -Math.PI / 2;
+    envGround.position.y = -3;
+    envScene.add(envGround);
+    var pmremGen = null;
+    var envTarget = null;
+    var lastEnvHour = -99;
+    var lastEnvWet = -99;
+    function refreshHdrEnv(force) {
+      if (!pmremGen) {
+        try { pmremGen = new THREE.PMREMGenerator(renderer); } catch (_e) { return; }
+      }
+      if (!force && (_wPerf.isSoftwareGl || (Math.abs(timeHours - lastEnvHour) < 0.45 && Math.abs(wetness - lastEnvWet) < 0.18))) return;
+      try {
+        var nextEnv = pmremGen.fromScene(envScene, 0.03);
+        if (envTarget) envTarget.dispose();
+        envTarget = nextEnv;
+        scene.environment = envTarget.texture;
+        if ('environmentIntensity' in scene) scene.environmentIntensity = 1.08;
+        lastEnvHour = timeHours;
+        lastEnvWet = wetness;
+      } catch (_e2) {}
+    }
+    refreshHdrEnv(true);
 
     // Dynamic Lighting Rig (Morning / Day / GTA SA Sunset / Moonlight Night)
     var hemi = new THREE.HemisphereLight(0xaad0ff, 0x3b352c, 0.88);
@@ -336,39 +359,42 @@
       (navigator.deviceMemory && navigator.deviceMemory <= 5) ||
       (navigator.hardwareConcurrency && navigator.hardwareConcurrency <= 6)
     );
-    var shadowMapRes = _wMobile ? 512 : (isSwGpu ? 512 : 1024);
+    var shadowMapRes = _wMobile ? 512 : 1024;
 
-    var sun = new THREE.DirectionalLight(0xfff0d4, 2.35);
+    var sun = new THREE.DirectionalLight(0xfff1d6, 2.55);
     sun.position.set(55, 42, -48);
     sun.castShadow = !_wFast;
     sun.shadow.mapSize.set(shadowMapRes, shadowMapRes);
     sun.shadow.camera.near = 10;
-    sun.shadow.camera.far = 160;
-    var sd = 32;
+    sun.shadow.camera.far = 145;
+    var sd = _wMobile ? 26 : 30;
     var shadowTexelSize = (sd * 2) / shadowMapRes;
     sun.shadow.camera.left = -sd;
     sun.shadow.camera.right = sd;
     sun.shadow.camera.top = sd;
     sun.shadow.camera.bottom = -sd;
-    sun.shadow.bias = -0.00045;
-    sun.shadow.normalBias = 0.025;
+    sun.shadow.bias = -0.00038;
+    sun.shadow.normalBias = 0.024;
     scene.add(sun);
     scene.add(sun.target);
 
-    scene.fog = new THREE.FogExp2(0xc4b099, _wMobile ? 0.0086 : 0.0072);
+    scene.fog = new THREE.FogExp2(0xc4b099, _wMobile ? 0.0068 : 0.0054);
 
     // === 2. Shared Procedural PBR Materials ===
-    tex.asphalt.map.repeat.set(9, 9);
-    tex.asphalt.roughnessMap.repeat.set(9, 9);
-    if (tex.asphalt.bumpMap) tex.asphalt.bumpMap.repeat.set(9, 9);
+    tex.asphalt.map.repeat.set(12, 12);
+    tex.asphalt.roughnessMap.repeat.set(12, 12);
+    if (tex.asphalt.bumpMap) tex.asphalt.bumpMap.repeat.set(12, 12);
+    if (tex.asphalt.normalMap) tex.asphalt.normalMap.repeat.set(12, 12);
     var asphaltMat = new THREE.MeshStandardMaterial({
       map: tex.asphalt.map,
-      roughnessMap: _wFast ? null : tex.asphalt.roughnessMap,
-      bumpMap: _wFast ? null : (tex.asphalt.bumpMap || null),
-      bumpScale: 0.038,
-      roughness: _wFast ? 0.88 : 1.0,
-      metalness: 0.05,
-      envMapIntensity: _wFast ? 0.62 : 0.92,
+      roughnessMap: tex.asphalt.roughnessMap,
+      normalMap: tex.asphalt.normalMap || null,
+      normalScale: new THREE.Vector2(0.88, 0.88),
+      bumpMap: tex.asphalt.normalMap ? null : (tex.asphalt.bumpMap || null),
+      bumpScale: 0.045,
+      roughness: 1.0,
+      metalness: 0.06,
+      envMapIntensity: _wFast ? 0.82 : 1.15,
     });
 
     // === 2B. Mirrored Reflective Wet Road GLSL Shader + Rain Streaks ===
@@ -877,7 +903,22 @@
     var lampBulbMat = new THREE.MeshBasicMaterial({ color: 0xffe49a });
     var darkLampBulbMat = new THREE.MeshBasicMaterial({ color: 0x262930 });
     var woodMat = new THREE.MeshStandardMaterial({ color: 0x5f422b, roughness: 0.82 });
-    var roofMat = new THREE.MeshStandardMaterial({ map: tex.roof, roughness: 0.88 });
+    var roofMat = new THREE.MeshStandardMaterial({
+      map: tex.roof,
+      normalMap: tex.roofNormal || null,
+      normalScale: new THREE.Vector2(0.95, 0.95),
+      roughness: 0.82,
+      side: THREE.DoubleSide,
+    });
+    var plinthMat = new THREE.MeshStandardMaterial({ color: 0x4b4640, roughness: 0.94, metalness: 0.04 });
+    var trimWhiteMat = new THREE.MeshStandardMaterial({ color: 0xe6dfd3, roughness: 0.76, metalness: 0.02 });
+    var timberMat = new THREE.MeshStandardMaterial({ color: 0x7c4b27, roughness: 0.78, metalness: 0.02 });
+    var roofRidgeMat = new THREE.MeshStandardMaterial({ color: 0x6b2c1a, roughness: 0.86, metalness: 0.02 });
+    var winGlassArchMat = new THREE.MeshStandardMaterial({
+      color: 0x162433, emissive: 0xd99b42, emissiveIntensity: 0.25, roughness: 0.12, metalness: 0.55, envMapIntensity: 1.4,
+    });
+    var planterSoilMat = new THREE.MeshStandardMaterial({ color: 0x3f2e21, roughness: 0.98 });
+    var planterLeafMat = new THREE.MeshStandardMaterial({ color: 0x2f6a31, roughness: 0.86 });
     var wallBump = _wFast ? null : (tex.wallBump || null);
     var wallMats = [
       new THREE.MeshStandardMaterial({ map: tex.wallBeige, bumpMap: wallBump, bumpScale: 0.04, roughness: 0.90 }),
@@ -1041,6 +1082,25 @@
       return dObj;
     }
 
+    function addFramedWindow(g, x, y, z, ww, wh, rotY, hasShutters, shutterMat) {
+      var wg = new THREE.Group();
+      wg.position.set(x, y, z);
+      wg.rotation.y = rotY || 0;
+      addMeshBox(wg, ww, wh, 0.06, winGlassArchMat, 0, 0, 0, false);
+      // Outer trim frame + sill ledge + center mullions
+      addMeshBox(wg, ww + 0.16, 0.08, 0.12, trimWhiteMat, 0, wh / 2 + 0.03, 0.02, false);
+      addMeshBox(wg, ww + 0.22, 0.10, 0.18, trimWhiteMat, 0, -wh / 2 - 0.04, 0.05, false);
+      addMeshBox(wg, 0.07, wh + 0.08, 0.10, trimWhiteMat, -ww / 2 - 0.03, 0, 0.02, false);
+      addMeshBox(wg, 0.07, wh + 0.08, 0.10, trimWhiteMat, ww / 2 + 0.03, 0, 0.02, false);
+      addMeshBox(wg, 0.045, wh, 0.09, trimWhiteMat, 0, 0, 0.015, false);
+      if (hasShutters) {
+        var sMat = shutterMat || timberMat;
+        addMeshBox(wg, ww * 0.26, wh + 0.04, 0.05, sMat, -ww / 2 - ww * 0.16, 0, 0.05, false);
+        addMeshBox(wg, ww * 0.26, wh + 0.04, 0.05, sMat, ww / 2 + ww * 0.16, 0, 0.05, false);
+      }
+      g.add(wg);
+    }
+
     function buildHouseInto(parent, colArr, cx, cz, w, d, h, rotY, mIdx, shape) {
       var g = new THREE.Group();
       g.position.set(cx, 0.14, cz);
@@ -1049,6 +1109,8 @@
       var mat = wallMats[mIdx % wallMats.length];
       var roomH = style === 1 ? h + 2.5 : h;
       var houseFloorMat = getStdMat(0xd6c7b2, 0.80, 0.04);
+      var shutterPalette = [0x1e4d3a, 0x26415e, 0x6b3a22, 0x7a2e2e];
+      var shutterMat = getStdMat(shutterPalette[mIdx % shutterPalette.length], 0.78, 0.04);
 
       // Walkable hollow house with real swinging front door!
       addHollowRoomWalls(g, colArr, null, {
@@ -1056,6 +1118,19 @@
         w: w, d: d, h: roomH, wallThick: 0.24, doorW: 1.55, doorH: 2.15,
         wallMat: mat, floorMat: houseFloorMat, doorMat: woodMat, doorOffX: 0,
       });
+
+      // Architectural stone plinth skirt & corner pilasters (eliminates plain boxy look!)
+      addMeshBox(g, w + 0.14, 0.42, 0.10, plinthMat, 0, 0.21, -d / 2 - 0.03, false);
+      addMeshBox(g, 0.10, 0.42, d + 0.14, plinthMat, -w / 2 - 0.03, 0.21, 0, false);
+      addMeshBox(g, 0.10, 0.42, d + 0.14, plinthMat, w / 2 + 0.03, 0.21, 0, false);
+      var pSideW = (w - 1.55) / 2;
+      addMeshBox(g, pSideW + 0.04, 0.42, 0.10, plinthMat, -w / 2 + pSideW / 2 - 0.02, 0.21, d / 2 + 0.03, false);
+      addMeshBox(g, pSideW + 0.04, 0.42, 0.10, plinthMat, w / 2 - pSideW / 2 + 0.02, 0.21, d / 2 + 0.03, false);
+      for (var pxC = -1; pxC <= 1; pxC += 2) {
+        for (var pzC = -1; pzC <= 1; pzC += 2) {
+          addMeshBox(g, 0.24, roomH, 0.24, trimWhiteMat, pxC * (w / 2 + 0.02), roomH / 2, pzC * (d / 2 + 0.02), false);
+        }
+      }
 
       // Cozy furnished interior (rug, sofa, TV stand, bed) visible & walkable!
       var rugMat = getStdMat(mIdx % 2 === 0 ? 0x991b1b : 0x1d4ed8, 0.92, 0.02);
@@ -1066,31 +1141,109 @@
       addMeshBox(g, 1.2, 0.62, 0.38, woodMat, -1.65, 0.38, 1.25, false);
       addMeshBox(g, 1.35, 0.48, 2.05, bedMat, 1.75, 0.32, -1.15, false);
       addMeshBox(g, 1.25, 0.14, 0.42, getStdMat(0xf8fafc, 0.9, 0), 1.75, 0.60, -1.88, false);
-      // Warm interior ceiling slab & light fixture
-      addMeshBox(g, w + 0.22, 0.22, d + 0.22, curbMat, 0, roomH + 0.10, 0, false);
+      addMeshBox(g, w + 0.22, 0.18, d + 0.22, curbMat, 0, roomH + 0.09, 0, false);
       addMeshBox(g, 0.45, 0.08, 0.45, new THREE.MeshBasicMaterial({ color: 0xffe4a0 }), 0, roomH - 0.05, 0, false);
 
       if (style === 1) {
-        addMeshBox(g, w * 0.72, 0.16, 1.15, curbMat, 0, roomH * 0.50, d / 2 + 0.55, false);
-        addMeshBox(g, w * 0.72, 0.72, 0.08, steelMat, 0, roomH * 0.50 + 0.44, d / 2 + 1.08, false);
+        // === Style 1: Sobrado Moderno com Platibanda Escalonada, Varanda e Brise de Madeira ===
+        // Stepped parapet cornice crown (never flat raw box)
+        addMeshBox(g, w + 0.48, 0.24, d + 0.48, trimWhiteMat, 0, roomH + 0.18, 0, false);
+        addMeshBox(g, w + 0.24, 0.68, d + 0.24, mat, 0, roomH + 0.58, 0, false);
+        addMeshBox(g, w + 0.42, 0.16, d + 0.42, trimWhiteMat, 0, roomH + 0.96, 0, false);
+        // Horizontal architectural floor divider belt
+        addMeshBox(g, w + 0.26, 0.22, d + 0.26, trimWhiteMat, 0, roomH * 0.48, 0, false);
+        // Cantilevered upper balcony slab + glass/steel balustrade + sliding door
+        addMeshBox(g, w * 0.78, 0.18, 1.32, trimWhiteMat, 0, roomH * 0.49, d / 2 + 0.62, false);
+        addMeshBox(g, w * 0.76, 0.66, 0.06, winGlassArchMat, 0, roomH * 0.49 + 0.42, d / 2 + 1.22, false);
+        addMeshBox(g, w * 0.78, 0.07, 0.09, steelMat, 0, roomH * 0.49 + 0.76, d / 2 + 1.22, false);
+        for (var balX = -w * 0.36; balX <= w * 0.37; balX += w * 0.24) {
+          addMeshBox(g, 0.06, 0.76, 0.06, steelMat, balX, roomH * 0.49 + 0.42, d / 2 + 1.22, false);
+        }
+        // Vertical warm cedar wood-slat accent facade panel
+        for (var sl = 0; sl < 5; sl++) {
+          addMeshBox(g, 0.11, roomH * 0.42, 0.10, timberMat, -w * 0.42 + sl * 0.21, roomH * 0.72, d / 2 + 0.08, false);
+        }
+        // Upper panoramic windows + ground side window + water tank
+        addFramedWindow(g, 0, roomH * 0.72, d / 2 + 0.06, 1.95, 1.55, 0, false);
+        addFramedWindow(g, w * 0.28, roomH * 0.72, d / 2 + 0.06, 1.05, 1.05, 0, false);
+        addFramedWindow(g, -w / 2 - 0.06, roomH * 0.28, 0.2, 1.35, 1.05, -Math.PI / 2, false);
+        addFramedWindow(g, w / 2 + 0.06, roomH * 0.70, -0.4, 1.35, 1.05, Math.PI / 2, false);
         var tank = new THREE.Mesh(unitCylGeo, waterTankMat);
-        tank.scale.set(0.60, 0.95, 0.60);
-        tank.position.set(w * 0.24, roomH + 0.7, -d * 0.18); g.add(tank);
-        for (var wx2 = -w * 0.28; wx2 <= w * 0.28; wx2 += w * 0.56) {
-          addMeshBox(g, 1.2, 0.95, 0.08, winMat, wx2, roomH * 0.72, d / 2 + 0.03, false);
-        }
+        tank.scale.set(0.58, 0.90, 0.58);
+        tank.position.set(w * 0.24, roomH + 1.15, -d * 0.18); g.add(tank);
       } else if (style === 2) {
-        addMeshBox(g, w * 0.55, 0.12, 1.3, steelMat, w * 0.2, 2.35, d / 2 + 0.58, false);
-        addMeshBox(g, w * 0.42, 1.15, 0.08, winMat, w * 0.18, roomH * 0.62, d / 2 + 0.03, false);
-      } else {
-        var roof = new THREE.Mesh(unitConeGeo, roofMat);
-        var rBase = Math.max(w, d) * 0.78;
-        roof.position.y = roomH + 1.1; roof.rotation.y = Math.PI / 4;
-        roof.scale.set(rBase * (w / Math.max(w, d)) * 1.05, 2.2, rBase * (d / Math.max(w, d)) * 1.05);
-        roof.castShadow = true; g.add(roof);
-        for (var wx = -w * 0.30; wx <= w * 0.30; wx += w * 0.60) {
-          addMeshBox(g, 1.05, 0.95, 0.08, winMat, wx, roomH * 0.58, d / 2 + 0.02, false);
+        // === Style 2: Casa Contemporânea com Pergolado de Madeira e Telhado em Dois Níveis ===
+        // Main roof with deep overhanging wooden eaves
+        addMeshBox(g, w + 1.15, 0.20, d + 1.15, roofRidgeMat, 0, roomH + 0.22, 0, true);
+        addMeshBox(g, w + 1.08, 0.16, d + 1.08, timberMat, 0, roomH + 0.10, 0, false);
+        // Raised clerestory upper volume for asymmetric modern silhouette!
+        addMeshBox(g, w * 0.62, 0.95, d * 0.68, mat, -w * 0.16, roomH + 0.72, -d * 0.08, false);
+        addMeshBox(g, w * 0.74, 0.18, d * 0.80, trimWhiteMat, -w * 0.16, roomH + 1.24, -d * 0.08, false);
+        addMeshBox(g, w * 0.52, 0.34, 0.06, winGlassArchMat, -w * 0.16, roomH + 0.90, d * 0.27, false);
+        // Timber pergola over the front entrance patio with twin stone-base columns
+        var pgZ = d / 2 + 0.95;
+        addMeshBox(g, w * 0.78, 0.12, 0.14, timberMat, 0, 2.52, pgZ, false);
+        for (var pr = -w * 0.34; pr <= w * 0.35; pr += 0.58) {
+          addMeshBox(g, 0.09, 0.11, 1.85, timberMat, pr, 2.58, d / 2 + 0.88, false);
         }
+        for (var pc = -1; pc <= 1; pc += 2) {
+          addMeshBox(g, 0.24, 0.55, 0.24, plinthMat, pc * w * 0.34, 0.275, pgZ, false);
+          addMeshBox(g, 0.14, 2.00, 0.14, timberMat, pc * w * 0.34, 1.54, pgZ, false);
+        }
+        // Wide framed windows + raised green planter box
+        addFramedWindow(g, -w * 0.30, 1.58, d / 2 + 0.06, 1.32, 1.20, 0, false);
+        addFramedWindow(g, w * 0.30, 1.58, d / 2 + 0.06, 1.32, 1.20, 0, false);
+        addFramedWindow(g, -w / 2 - 0.06, 1.58, 0, 1.55, 1.05, -Math.PI / 2, false);
+        addFramedWindow(g, w / 2 + 0.06, 1.58, 0, 1.55, 1.05, Math.PI / 2, false);
+        addMeshBox(g, 1.65, 0.34, 0.48, trimWhiteMat, -w * 0.28, 0.17, d / 2 + 0.36, false);
+        addMeshBox(g, 1.50, 0.12, 0.36, planterSoilMat, -w * 0.28, 0.34, d / 2 + 0.36, false);
+        addMeshBox(g, 1.40, 0.22, 0.30, planterLeafMat, -w * 0.28, 0.48, d / 2 + 0.36, false);
+      } else {
+        // === Style 0: Casa Colonial Brasileira com Telhado Duas Águas, Beiral e Alpendre ===
+        // Crisp white eave cornice band
+        addMeshBox(g, w + 0.36, 0.18, d + 0.36, trimWhiteMat, 0, roomH + 0.06, 0, false);
+        // Pitched overhanging gable roof (two real angled tiled slopes + ridge beam!)
+        var overhangX = 0.58, overhangZ = 0.65;
+        var roofSpanZ = d / 2 + overhangZ;
+        var pitchAng = 0.40; // ~23 degrees
+        var slopeLen = roofSpanZ / Math.cos(pitchAng) + 0.12;
+        var rise = roofSpanZ * Math.tan(pitchAng);
+        var slopeFront = new THREE.Mesh(unitBoxGeo, roofMat);
+        slopeFront.scale.set(w + overhangX * 2, 0.14, slopeLen);
+        slopeFront.position.set(0, roomH + 0.14 + rise / 2, roofSpanZ / 2);
+        slopeFront.rotation.x = pitchAng;
+        slopeFront.castShadow = !_wFast;
+        g.add(slopeFront);
+        var slopeBack = new THREE.Mesh(unitBoxGeo, roofMat);
+        slopeBack.scale.set(w + overhangX * 2, 0.14, slopeLen);
+        slopeBack.position.set(0, roomH + 0.14 + rise / 2, -roofSpanZ / 2);
+        slopeBack.rotation.x = -pitchAng;
+        slopeBack.castShadow = !_wFast;
+        g.add(slopeBack);
+        // Terracotta ridge cap + attic gable end triangles (stepped solid infill)
+        addMeshBox(g, w + overhangX * 2 + 0.08, 0.18, 0.26, roofRidgeMat, 0, roomH + 0.18 + rise, 0, false);
+        for (var gxS = -1; gxS <= 1; gxS += 2) {
+          addMeshBox(g, 0.22, rise * 0.62, d * 0.62, mat, gxS * (w / 2 - 0.11), roomH + rise * 0.32, 0, false);
+          addMeshBox(g, 0.22, rise * 0.34, d * 0.30, mat, gxS * (w / 2 - 0.11), roomH + rise * 0.72, 0, false);
+        }
+        // Small brick chimney on rear slope
+        addMeshBox(g, 0.48, 1.15, 0.48, roofRidgeMat, w * 0.26, roomH + rise * 0.75 + 0.45, -d * 0.22, false);
+        addMeshBox(g, 0.60, 0.10, 0.60, trimWhiteMat, w * 0.26, roomH + rise * 0.75 + 1.05, -d * 0.22, false);
+        // Covered front porch awning with tiled slope + twin wooden columns
+        var porchRoof = new THREE.Mesh(unitBoxGeo, roofMat);
+        porchRoof.scale.set(3.2, 0.11, 1.48);
+        porchRoof.position.set(0, 2.52, d / 2 + 0.66);
+        porchRoof.rotation.x = 0.24;
+        g.add(porchRoof);
+        for (var colX = -1.32; colX <= 1.33; colX += 2.64) {
+          addMeshBox(g, 0.24, 0.42, 0.24, plinthMat, colX, 0.21, d / 2 + 1.24, false);
+          addMeshBox(g, 0.13, 2.02, 0.13, timberMat, colX, 1.40, d / 2 + 1.24, false);
+        }
+        // Recessed colonial shuttered windows on front & sides
+        addFramedWindow(g, -w * 0.31, 1.56, d / 2 + 0.06, 1.02, 1.06, 0, true, shutterMat);
+        addFramedWindow(g, w * 0.31, 1.56, d / 2 + 0.06, 1.02, 1.06, 0, true, shutterMat);
+        addFramedWindow(g, -w / 2 - 0.06, 1.56, 0, 1.15, 0.96, -Math.PI / 2, true, shutterMat);
+        addFramedWindow(g, w / 2 + 0.06, 1.56, 0, 1.15, 0.96, Math.PI / 2, true, shutterMat);
       }
       parent.add(g);
     }
@@ -2636,16 +2789,16 @@
     var _cStormZ = new THREE.Color(0x131922), _cStormM = new THREE.Color(0x222c38), _cStormH = new THREE.Color(0x3a434e);
     var _cFlash = new THREE.Color(0xddeaff);
     var skyKeys = [
-      { h: 0.0,  z: 0x050918, m: 0x0d1730, ho: 0x16223d, f: 0x0d1424, s: 0x7da2d9, si: 0.62, ht: 0x26385e, hb: 0x0e0f14, hi: 0.38 },
-      { h: 5.0,  z: 0x0b142e, m: 0x252c4a, ho: 0x5c3c40, f: 0x2c242b, s: 0x9aaad4, si: 0.68, ht: 0x454e6b, hb: 0x151418, hi: 0.44 },
-      { h: 6.5,  z: 0x214070, m: 0x9a6554, ho: 0xe69557, f: 0x9e7152, s: 0xffc682, si: 1.75, ht: 0xd99e70, hb: 0x332820, hi: 0.72 },
-      { h: 8.5,  z: 0x265ea8, m: 0x679cd4, ho: 0xcfe2f0, f: 0xb9cbdc, s: 0xfff3d8, si: 2.35, ht: 0xb6d6f5, hb: 0x4b4238, hi: 0.90 },
-      { h: 12.5, z: 0x1f5bb0, m: 0x5d99dc, ho: 0xc2def5, f: 0xb2cde5, s: 0xffffff, si: 2.55, ht: 0xc2dff8, hb: 0x544b40, hi: 0.95 },
-      { h: 16.5, z: 0x284e87, m: 0x7c869c, ho: 0xe6ba8a, f: 0xc29e7e, s: 0xffe0aa, si: 2.20, ht: 0xdab894, hb: 0x3f3228, hi: 0.80 },
-      { h: 18.0, z: 0x2d2a4a, m: 0xa84f33, ho: 0xdc702b, f: 0x7c462b, s: 0xffaa52, si: 2.35, ht: 0xd98752, hb: 0x2d221c, hi: 0.72 },
-      { h: 19.3, z: 0x141733, m: 0x592d3d, ho: 0x8f412e, f: 0x3b232a, s: 0xc8745c, si: 0.95, ht: 0x5e4152, hb: 0x181316, hi: 0.48 },
-      { h: 20.5, z: 0x060b1d, m: 0x101c38, ho: 0x1a2642, f: 0x0f1728, s: 0x7da2d9, si: 0.65, ht: 0x26385e, hb: 0x0e0f14, hi: 0.38 },
-      { h: 24.0, z: 0x050918, m: 0x0d1730, ho: 0x16223d, f: 0x0d1424, s: 0x7da2d9, si: 0.62, ht: 0x26385e, hb: 0x0e0f14, hi: 0.38 },
+      { h: 0.0,  z: 0x050a1e, m: 0x0e1b38, ho: 0x1a294a, f: 0x0e1729, s: 0x8eb5eb, si: 0.72, ht: 0x2f4570, hb: 0x101218, hi: 0.44 },
+      { h: 5.0,  z: 0x0c1636, m: 0x2a3154, ho: 0x6b4346, f: 0x332830, s: 0xa6b7e0, si: 0.76, ht: 0x4f5a7a, hb: 0x17161c, hi: 0.48 },
+      { h: 6.5,  z: 0x1e4480, m: 0xb06c56, ho: 0xf59a54, f: 0xa87654, s: 0xffc87e, si: 1.90, ht: 0xe3a270, hb: 0x362a20, hi: 0.76 },
+      { h: 8.5,  z: 0x1c5db5, m: 0x5d9ce0, ho: 0xcbe4f7, f: 0xb6cde0, s: 0xfff5dc, si: 2.50, ht: 0xb8dcfa, hb: 0x4f453b, hi: 0.94 },
+      { h: 12.5, z: 0x1453b8, m: 0x4e94e3, ho: 0xbde0fa, f: 0xadcae6, s: 0xffffff, si: 2.70, ht: 0xc6e4ff, hb: 0x574d42, hi: 0.98 },
+      { h: 16.5, z: 0x214c91, m: 0x7e88a6, ho: 0xf2bf88, f: 0xc8a07a, s: 0xffdfa2, si: 2.35, ht: 0xe2bc92, hb: 0x423428, hi: 0.84 },
+      { h: 18.0, z: 0x28264f, m: 0xbd5330, ho: 0xeb7426, f: 0x85492b, s: 0xffa644, si: 2.50, ht: 0xe68b4e, hb: 0x30231c, hi: 0.76 },
+      { h: 19.3, z: 0x121638, m: 0x633042, ho: 0x9e452e, f: 0x40242d, s: 0xd4785a, si: 1.05, ht: 0x69475c, hb: 0x1a1418, hi: 0.52 },
+      { h: 20.5, z: 0x060c22, m: 0x122040, ho: 0x1f2e50, f: 0x101a2e, s: 0x8eb5eb, si: 0.74, ht: 0x2f4570, hb: 0x101218, hi: 0.44 },
+      { h: 24.0, z: 0x050a1e, m: 0x0e1b38, ho: 0x1a294a, f: 0x0e1729, s: 0x8eb5eb, si: 0.72, ht: 0x2f4570, hb: 0x101218, hi: 0.44 },
     ];
 
     function applyWeatherState(st) {
@@ -2780,20 +2933,24 @@
       hemi.groundColor.copy(_cHemiB);
       hemi.intensity = (k0.hi + (k1.hi - k0.hi) * t) * (1 - wetness * 0.16 - storminess * 0.16) + lightningFlash * 0.9;
       scene.fog.color.copy(_cF);
-      scene.fog.density = 0.0072 + nightFactor * 0.0028 + wetness * 0.0032 + storminess * 0.0046;
+      scene.fog.density = (_wMobile ? 0.0068 : 0.0056) + nightFactor * 0.0024 + wetness * 0.0030 + storminess * 0.0044;
+
+      // Refresh HDR PMREM environment reflections when time of day or weather shifts meaningfully
+      refreshHdrEnv(false);
 
       // Brighten warm streetlamp bulbs, windows & workshop glow at dusk/night or heavy storms!
       var lampBoost = Math.max(nightFactor, storminess * 0.65);
-      winMat.emissiveIntensity = 0.12 + lampBoost * 1.15;
-      lampBulbMat.color.setHex(lampBoost > 0.25 ? 0xffe8a0 : 0xddd6c4);
-      shopLight1.intensity = 10 + lampBoost * 24;
-      shopLight2.intensity = 6 + lampBoost * 14;
-      postoLight.intensity = 10 + lampBoost * 22;
+      winMat.emissiveIntensity = 0.14 + lampBoost * 1.35;
+      winGlassArchMat.emissiveIntensity = 0.10 + lampBoost * 1.15;
+      lampBulbMat.color.setHex(lampBoost > 0.25 ? 0xffeaa8 : 0xe5dfd0);
+      shopLight1.intensity = 12 + lampBoost * 28;
+      shopLight2.intensity = 7 + lampBoost * 17;
+      postoLight.intensity = 12 + lampBoost * 25;
 
       // Wet mirrored asphalt surface properties
-      asphaltMat.roughness = 1.0 - wetness * 0.76; // 1.0 dry -> 0.24 mirror-slick wet!
-      asphaltMat.metalness = 0.04 + wetness * 0.34;
-      asphaltMat.envMapIntensity = 0.8 + wetness * 1.7;
+      asphaltMat.roughness = 1.0 - wetness * 0.78; // 1.0 dry -> 0.22 mirror-slick wet!
+      asphaltMat.metalness = 0.05 + wetness * 0.36;
+      asphaltMat.envMapIntensity = (_wFast ? 0.82 : 1.15) + wetness * 1.85;
       var dryTint = 1.0 - wetness * 0.28;
       asphaltMat.color.setRGB(dryTint * 0.96, dryTint * 0.98, dryTint * 1.04);
 

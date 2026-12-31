@@ -81,6 +81,215 @@
       return arr[Math.floor(Math.random() * arr.length)];
     }
 
+    // === 0. Unified Shared-Geometry player.glb NPC System ===
+    // Every NPC reuses /models/player.glb GPU vertex buffers (zero extra VRAM!),
+    // changing only outfit colors (clothes), height (scale.y), and weight (scale.x/z).
+    var _npcGlbEntries = [];
+    function attachNpcGlb(obj, hideGroup, opts) {
+      if (!obj) return;
+      var o = opts || {};
+      var hScale = typeof o.heightScale === 'number' ? o.heightScale : (0.90 + Math.random() * 0.18);
+      var wScale = typeof o.weightScale === 'number' ? o.weightScale : (0.86 + Math.random() * 0.30);
+      var topHex = o.topColor != null ? o.topColor : pick(shirtPalette);
+      var botHex = o.bottomColor != null ? o.bottomColor : pick(pantsPalette);
+      obj._glbOpts = {
+        heightScale: hScale,
+        weightScale: wScale,
+        topColor: topHex,
+        bottomColor: botHex,
+        shareNonOutfitMats: true,
+        poolOutfitMats: true,
+        disableShadow: true,
+      };
+      obj._glbHideGroup = hideGroup || null;
+      obj._glbPoseMode = o.poseMode || 'stand';
+      obj._glbParent = o.mountParent || obj.rig || obj.g;
+      obj._glbYOff = typeof o.yOff === 'number' ? o.yOff : 0;
+      obj._glbAttached = false;
+
+      function doAttach(sceneData) {
+        if (obj._glbAttached || !window.buildAutoSkinnedGlb || !sceneData) return;
+        try {
+          var gr = window.buildAutoSkinnedGlb(sceneData, obj._glbOpts);
+          if (obj._glbYOff) gr.holder.position.y = obj._glbYOff;
+          // If mounted inside a procedural rig that scales by `sc`, undo that scale so height/weight stay exact!
+          if (obj._glbParent && obj._glbParent !== obj.g && obj._glbParent.scale) {
+            var psx = obj._glbParent.scale.x || 1;
+            var psy = obj._glbParent.scale.y || 1;
+            var psz = obj._glbParent.scale.z || 1;
+            if (Math.abs(psx - 1) > 0.001 || Math.abs(psy - 1) > 0.001) {
+              gr.holder.scale.x /= psx;
+              gr.holder.scale.y /= psy;
+              gr.holder.scale.z /= psz;
+            }
+          }
+          // Attach prop (e.g., gun/nozzle) to GLB right hand if requested
+          if (o.handProp && gr.bones && gr.bones.rHand) {
+            o.handProp.position.set(-0.08, -0.02, 0.02);
+            o.handProp.scale.setScalar(1 / Math.max(0.5, 0.90 * wScale));
+            gr.bones.rHand.add(o.handProp);
+          }
+          if (obj._glbParent) obj._glbParent.add(gr.holder);
+          if (obj._glbHideGroup) {
+            if (Array.isArray(obj._glbHideGroup)) {
+              for (var hi = 0; hi < obj._glbHideGroup.length; hi++) {
+                if (obj._glbHideGroup[hi]) obj._glbHideGroup[hi].visible = false;
+              }
+            } else {
+              obj._glbHideGroup.visible = false;
+            }
+          }
+          obj.glbRig = gr;
+          obj._glbAttached = true;
+          syncNpcGlbPose(obj, obj._glbPoseMode);
+        } catch (_err) {
+          // Keep procedural fallback visible if GLB skinning fails
+        }
+      }
+
+      if (window.onPlayerGlbReady) {
+        window.onPlayerGlbReady(doAttach);
+      } else if (window._sharedPlayerGlbScene) {
+        doAttach(window._sharedPlayerGlbScene);
+      } else {
+        window._playerGlbWaiters = window._playerGlbWaiters || [];
+        window._playerGlbWaiters.push(doAttach);
+      }
+      _npcGlbEntries.push(obj);
+    }
+
+    function setNpcGlbLod(obj, useGlb) {
+      if (!obj || !obj.glbRig || !obj._glbAttached) return;
+      if (obj._glbLodState === useGlb) return;
+      obj._glbLodState = useGlb;
+      obj.glbRig.holder.visible = useGlb;
+      if (obj._glbHideGroup) {
+        if (Array.isArray(obj._glbHideGroup)) {
+          for (var hi = 0; hi < obj._glbHideGroup.length; hi++) {
+            if (obj._glbHideGroup[hi]) obj._glbHideGroup[hi].visible = !useGlb;
+          }
+        } else {
+          obj._glbHideGroup.visible = !useGlb;
+        }
+      }
+    }
+
+    // Map procedural rig swing angles onto auto-skinned player.glb bones
+    // Inside holder (facing +Z local = -Z world): lArm.z=-1.46, rArm.z=+1.46 drops T-pose arms.
+    // Negative X rotates arms & thighs forward toward -Z world.
+    function syncNpcGlbPose(obj, mode) {
+      if (!obj || !obj.glbRig) return;
+      var b = obj.glbRig.bones;
+      var m = mode || obj._glbPoseMode || 'stand';
+      var lLeg = (obj.legs && obj.legs[0]) ? obj.legs[0].rotation.x : 0;
+      var rLeg = (obj.legs && obj.legs[1]) ? obj.legs[1].rotation.x : 0;
+      var lArm = (obj.arms && obj.arms[0]) ? obj.arms[0].rotation.x : 0;
+      var rArm = (obj.arms && obj.arms[1]) ? obj.arms[1].rotation.x : 0;
+
+      if (m === 'sun') {
+        b.hips.position.y = 0.96;
+        b.spine.rotation.set(0.02, 0, 0);
+        b.head.rotation.set(-0.08, 0.12, 0);
+        b.lArm.rotation.set(0.05, 0, -1.32);
+        b.rArm.rotation.set(-0.18, 0, 1.18);
+        b.lFore.rotation.set(0, -0.22, 0);
+        b.rFore.rotation.set(0, 0.42, 0);
+        b.lThigh.rotation.set(0.0, 0, 0.04);
+        b.rThigh.rotation.set(-0.14, 0, -0.06);
+        b.lShin.rotation.set(0.06, 0, 0);
+        b.rShin.rotation.set(0.32, 0, 0);
+      } else if (m === 'moto') {
+        b.hips.position.y = 0.66;
+        b.spine.rotation.set(0.34, 0, 0);
+        b.head.rotation.set(-0.26, 0, 0);
+        b.lArm.rotation.set(-1.12, 0, -1.24);
+        b.rArm.rotation.set(-1.12, 0, 1.24);
+        b.lFore.rotation.set(0, -0.35, 0);
+        b.rFore.rotation.set(0, 0.35, 0);
+        b.lThigh.rotation.set(-1.05, 0, 0.22);
+        b.rThigh.rotation.set(-1.05, 0, -0.22);
+        b.lShin.rotation.set(1.38, 0, 0);
+        b.rShin.rotation.set(1.38, 0, 0);
+      } else if (m === 'bike') {
+        var ped = Math.sin(obj._pedPhase || 0) * 0.34;
+        b.hips.position.y = 0.74;
+        b.spine.rotation.set(0.42, 0, 0);
+        b.head.rotation.set(-0.34, 0, 0);
+        b.lArm.rotation.set(-1.26, 0, -1.26);
+        b.rArm.rotation.set(-1.26, 0, 1.26);
+        b.lFore.rotation.set(0, -0.24, 0);
+        b.rFore.rotation.set(0, 0.24, 0);
+        b.lThigh.rotation.set(-0.88 + ped, 0, 0.14);
+        b.rThigh.rotation.set(-0.88 - ped, 0, -0.14);
+        b.lShin.rotation.set(1.05 - ped * 0.6, 0, 0);
+        b.rShin.rotation.set(1.05 + ped * 0.6, 0, 0);
+      } else if (m === 'sit' || m === 'cabin') {
+        var bop = obj.body ? obj.body.position.y : 0;
+        b.hips.position.y = 0.62 + bop * 0.4;
+        b.spine.rotation.set(0.08, 0, 0);
+        b.head.rotation.set(obj.head ? obj.head.rotation.x * 0.6 : 0, 0, obj.head ? obj.head.rotation.z * 0.5 : 0);
+        b.lArm.rotation.set(-lArm * 0.72, 0, -1.30);
+        b.rArm.rotation.set(-rArm * 0.72, 0, 1.30);
+        b.lFore.rotation.set(0, -0.55, 0);
+        b.rFore.rotation.set(0, 0.55, 0);
+        b.lThigh.rotation.set(-1.42, 0, 0.08);
+        b.rThigh.rotation.set(-1.42, 0, -0.08);
+        b.lShin.rotation.set(1.38, 0, 0);
+        b.rShin.rotation.set(1.38, 0, 0);
+      } else if (m === 'aim') {
+        b.hips.position.y = 0.98;
+        b.spine.rotation.set(0.06, -0.18, 0);
+        b.head.rotation.set(-0.04, 0.16, 0);
+        b.lArm.rotation.set(-1.35, 0, -1.28);
+        b.rArm.rotation.set(-1.48, 0, 1.32);
+        b.lFore.rotation.set(0, -0.45, 0);
+        b.rFore.rotation.set(0, 0.15, 0);
+        b.lThigh.rotation.set(-lLeg * 0.85, 0, 0.05);
+        b.rThigh.rotation.set(-rLeg * 0.85, 0, -0.05);
+        b.lShin.rotation.set(Math.max(0.06, lLeg * 0.6), 0, 0);
+        b.rShin.rotation.set(Math.max(0.06, rLeg * 0.6), 0, 0);
+      } else if (m === 'swim') {
+        b.hips.position.y = 0.98;
+        b.spine.rotation.set(0.15, 0, 0);
+        b.head.rotation.set(-0.18, 0, 0);
+        b.lArm.rotation.set(-lArm * 0.85, 0, -1.05);
+        b.rArm.rotation.set(-rArm * 0.85, 0, 1.05);
+        b.lFore.rotation.set(0, -0.35, 0);
+        b.rFore.rotation.set(0, 0.35, 0);
+        b.lThigh.rotation.set(Math.sin(obj.phase || 0) * 0.35, 0, 0.06);
+        b.rThigh.rotation.set(-Math.sin(obj.phase || 0) * 0.35, 0, -0.06);
+        b.lShin.rotation.set(0.28, 0, 0);
+        b.rShin.rotation.set(0.28, 0, 0);
+      } else {
+        // Default walking/standing/waving/kicking/fallen sync
+        var walkMag = Math.min(1, Math.abs(lLeg) + Math.abs(rLeg));
+        b.hips.position.y = 0.98 - walkMag * 0.015;
+        b.spine.rotation.set(walkMag * 0.04, (lLeg - rLeg) * 0.08, 0);
+        b.head.rotation.set(-walkMag * 0.03, 0, 0);
+        b.lArm.rotation.set(-lArm * 0.92, 0, -1.44);
+        b.rArm.rotation.set(-rArm * 0.92, 0, 1.44);
+        b.lFore.rotation.set(0, -0.18 - Math.max(0, -lArm) * 0.28, 0);
+        b.rFore.rotation.set(0, 0.18 + Math.max(0, -rArm) * 0.28, 0);
+        b.lThigh.rotation.set(-lLeg * 0.92, 0, 0);
+        b.rThigh.rotation.set(-rLeg * 0.92, 0, 0);
+        b.lShin.rotation.set(Math.max(0.04, Math.max(0, lLeg) * 0.72), 0, 0);
+        b.rShin.rotation.set(Math.max(0.04, Math.max(0, rLeg) * 0.72), 0, 0);
+      }
+    }
+
+    // Helper: hide only procedural mesh children while leaving nested GLB holders visible
+    function collectDirectMeshes(group) {
+      var out = [];
+      for (var i = 0; i < group.children.length; i++) {
+        out.push(group.children[i]);
+      }
+      return out;
+    }
+
+    // Shared GLB model cache so re-using a car/moto never fetches or parses twice
+    var _carGlbCache = {};
+    var _carGlbLoading = {};
+
     // === 1. Sculpted Realistic Car Profile Geometries (Shared & Cached for Mobile Performance!) ===
     function buildExtrudedCarGeo(pts, width, bevel) {
       var shape = new THREE.Shape();
@@ -292,35 +501,42 @@
     }
 
 
-    // === 1A-SOUND. Custom GLB Sound-System Cars with Vibing NPCs Inside! ===
+    // === 1A-SOUND. Real GLB Cars in /assets/models/ (Loaded on BOTH Mobile & Desktop!) ===
     var SOUND_CAR_SPECS = [
       {
         kind: "car", model: "gol_gti", soundId: "gol_gti",
         soundName: "Gol 2000 GTI G2",
         glbUrl: "/models/gol_gti.glb",
-        rotY: 0, targetLen: 3.88, fallbackKind: "hatch", color: 0xb91c1c, ledColor: 0xff2b7a,
-        speed: 7.4, initX: -52, initZ: 5.4, initDir: 1, hasBed: false,
+        rotY: 0, targetLen: 3.92, fallbackKind: "hatch", color: 0xb91c1c, ledColor: 0xff2b7a,
+        speed: 7.4, initX: -14, initZ: 5.4, initDir: 1, hasBed: false,
       },
       {
-        kind: "car", model: "uno_1994", soundId: "uno_1994",
-        soundName: "Fiat Uno 1994",
-        glbUrl: "/models/uno_1994.glb",
-        rotY: -Math.PI / 2, targetLen: 3.64, fallbackKind: "hatch", color: 0xe2e8f0, ledColor: 0x38bdf8,
-        speed: 7.2, initX: 38, initZ: -26.6, initDir: 1, hasBed: false,
+        kind: "car", model: "civic_eg6", soundId: "civic_eg6",
+        soundName: "Honda Civic EG6 1991",
+        glbUrl: "/models/1991_honda_civic_eg6.glb",
+        rotY: 0, autoOrient: true, targetLen: 4.02, fallbackKind: "hatch", color: 0xd9a116, ledColor: 0x38bdf8,
+        speed: 7.8, initX: 16, initZ: -1.4, initDir: -1, hasBed: false,
       },
       {
         kind: "car", model: "carro_de_som", soundId: "carro_de_som",
         soundName: "Carro de Som",
         glbUrl: "/models/carro_de_som.glb",
         rotY: Math.PI, targetLen: 4.35, fallbackKind: "pickup", color: 0xf59e0b, ledColor: 0xfacc15,
-        speed: 6.2, initX: -48, initZ: 30.6, initDir: -1, hasBed: true,
+        speed: 6.2, initX: -32, initZ: 37.4, initDir: 1, hasBed: true,
       },
       {
-        kind: "car", model: "saveiro", soundId: "saveiro",
-        soundName: "VW Saveiro",
-        glbUrl: "/models/saveiro.glb",
-        rotY: 0, targetLen: 4.25, fallbackKind: "pickup", color: 0x2563eb, ledColor: 0xa855f7,
-        speed: 7.5, initX: 78, initZ: -1.4, initDir: -1, hasBed: true,
+        kind: "car", model: "civic_type_r", soundId: "civic_type_r",
+        soundName: "Honda Civic Type R",
+        glbUrl: "/models/2015_honda_civic_type_r.glb",
+        rotY: 0, autoOrient: true, targetLen: 4.26, fallbackKind: "sedan", color: 0xdc2626, ledColor: 0xf43f5e,
+        speed: 8.6, initX: 28, initZ: -26.6, initDir: 1, hasBed: false,
+      },
+      {
+        kind: "car", model: "byd_seagull", soundId: "byd_seagull",
+        soundName: "BYD Seagull",
+        glbUrl: "/models/2023_byd_seagull.glb",
+        rotY: 0, autoOrient: true, targetLen: 3.78, fallbackKind: "hatch", color: 0x22c55e, ledColor: 0x4ade80,
+        speed: 7.0, initX: -22, initZ: -33.4, initDir: -1, hasBed: false,
       },
     ];
 
@@ -371,11 +587,23 @@
         }
       }
 
-      return {
+      var cabNpc = {
         g: ng, body: body, head: headPiv, arms: arms,
         baseY: y, isDriver: !!isDriver, isBedDancer: !!isBedDancer,
         phaseOff: Math.random() * 6.28,
       };
+      // Use shared player.glb scaled down inside cabin/bed with matching shirt color
+      attachNpcGlb(cabNpc, body, {
+        topColor: shirtHex,
+        bottomColor: 0x1f2937,
+        heightScale: isBedDancer ? 0.88 : 0.72,
+        weightScale: isBedDancer ? 0.90 : 0.78,
+        poseMode: isBedDancer ? 'stand' : 'cabin',
+        mountParent: ng,
+        yOff: isBedDancer ? 0.0 : -0.36,
+        disableShadow: true,
+      });
+      return cabNpc;
     }
 
     var isMobileTraffic = /Android|iPhone|iPad|iPod/i.test(navigator.userAgent) ||
@@ -385,88 +613,165 @@
       (navigator.hardwareConcurrency && navigator.hardwareConcurrency <= 6)
     );
 
-    function loadSoundCarGlb(spec, bodyGrp, fallbackMeshes, fallbackWheels, cabinGroup) {
-      if (!window.GLTFLoader || _tFast) return;
-      function doLoad() {
-        var loader = new window.GLTFLoader();
-        loader.load(
-          spec.glbUrl,
-          function (gltf) {
-            var model = gltf.scene || (gltf.scenes && gltf.scenes[0]);
-            if (!model) return;
-            var glassRx = /glass|vidro|windshield|window/i;
-            model.traverse(function (ch) {
-              if (!ch.isMesh) return;
-              ch.castShadow = !isLowMidTraffic;
-              ch.receiveShadow = !isLowMidTraffic;
-            var mats = Array.isArray(ch.material) ? ch.material : [ch.material];
-            var next = mats.map(function (m) {
-              if (!m) return m;
-              if (m.transmission && m.transmission > 0) {
-                var cloned = m.clone();
-                cloned.transmission = 0;
-                cloned.transparent = true;
-                cloned.opacity = 0.38;
-                cloned.depthWrite = false;
-                cloned.side = THREE.DoubleSide;
-                return cloned;
-              }
-              if (glassRx.test(String(m.name || "") + " " + String(ch.name || ""))) {
-                var gCl = m.clone();
-                gCl.transparent = true;
-                gCl.opacity = Math.min(gCl.opacity || 0.45, 0.42);
-                gCl.depthWrite = false;
-                gCl.side = THREE.DoubleSide;
-                return gCl;
-              }
-              return m;
-            });
-            ch.material = Array.isArray(ch.material) ? next : next[0];
+    function normalizeCarGlb(rawScene, spec) {
+      var model = rawScene.clone(true);
+      var glassRx = /glass|vidro|windshield|window|lens/i;
+      var paintRx = /paint|lataria|carroceria|carpaint|body/i;
+      var isHeavyGlb = (spec.model === 'byd_seagull' || spec.model === 'civic_type_r' || spec.model === 'carro_de_som');
+      var allowShadow = !isMobileTraffic && !_tPerf.isSoftwareGl && !isHeavyGlb;
+
+      model.traverse(function (ch) {
+        if (!ch.isMesh) return;
+        ch.castShadow = allowShadow;
+        ch.receiveShadow = !isMobileTraffic && !_tPerf.isSoftwareGl;
+        var mats = Array.isArray(ch.material) ? ch.material : [ch.material];
+        var next = mats.map(function (m) {
+          if (!m) return m;
+          var nm = String(m.name || '') + ' ' + String(ch.name || '');
+          // Convert KHR_materials_transmission to fast transparent glass (zero double-pass!)
+          if ((m.transmission && m.transmission > 0) || glassRx.test(nm)) {
+            var gCl = m.clone();
+            if ('transmission' in gCl) gCl.transmission = 0;
+            gCl.transparent = true;
+            gCl.opacity = Math.min(gCl.opacity && gCl.opacity < 0.9 ? gCl.opacity : 0.40, 0.42);
+            gCl.depthWrite = false;
+            gCl.roughness = 0.06;
+            gCl.metalness = 0.55;
+            gCl.side = THREE.DoubleSide;
+            if (typeof gCl.envMapIntensity === 'number') gCl.envMapIntensity = 1.45;
+            return gCl;
+          }
+          if (paintRx.test(nm) && m.isMeshStandardMaterial) {
+            if (typeof m.envMapIntensity === 'number') m.envMapIntensity = Math.max(m.envMapIntensity, 1.45);
+            if (m.roughness > 0.35 && !m.map) m.roughness = 0.20;
+            if (m.metalness < 0.4 && !m.map) m.metalness = 0.62;
+          } else if (m.isMeshStandardMaterial && typeof m.envMapIntensity === 'number') {
+            m.envMapIntensity = Math.max(m.envMapIntensity, 1.0);
+          }
+          return m;
+        });
+        ch.material = Array.isArray(ch.material) ? next : next[0];
+      });
+
+      model.rotation.set(0, spec.rotY || 0, 0);
+      model.position.set(0, 0, 0);
+      model.scale.setScalar(1);
+      model.updateMatrixWorld(true);
+
+      // Align longest horizontal axis with Z (car forward = -Z)
+      var alBox = new THREE.Box3().setFromObject(model);
+      var alSize = new THREE.Vector3();
+      alBox.getSize(alSize);
+      if (alSize.x > alSize.z * 1.15) {
+        model.rotation.y += Math.PI / 2;
+        model.updateMatrixWorld(true);
+        alBox.setFromObject(model);
+        alBox.getSize(alSize);
+      }
+
+      // Auto-orient front vs rear along Z using semantic names when requested
+      if (spec.autoOrient) {
+        var frontZ = 0, frontN = 0, rearZ = 0, rearN = 0;
+        var nb = new THREE.Box3(), nc = new THREE.Vector3();
+        model.traverse(function (ch) {
+          if (!ch.isMesh) return;
+          var nm = ((ch.name || '') + ' ' + (ch.parent && ch.parent.name ? ch.parent.name : '')).toLowerCase();
+          var isFront = /frontbumper|headlight|head_light|hood|bonnet|grille|front_light/.test(nm);
+          var isRear = /taillight|tail_light|boot|trunk|rearbumper|rear_light|exhaust|muffler/.test(nm);
+          if (!isFront && !isRear) return;
+          nb.setFromObject(ch);
+          nb.getCenter(nc);
+          if (isFront && !isRear) { frontZ += nc.z; frontN++; }
+          else if (isRear && !isFront) { rearZ += nc.z; rearN++; }
+        });
+        if (frontN > 0 && rearN > 0 && (frontZ / frontN) > (rearZ / rearN)) {
+          model.rotation.y += Math.PI;
+          model.updateMatrixWorld(true);
+        } else if (frontN === 0 && rearN === 0) {
+          // Fallback vertex height heuristic: hatchback rear is taller than hood nose
+          var negY = 0, negC = 0, posY = 0, posC = 0;
+          var tv = new THREE.Vector3();
+          model.traverse(function (ch) {
+            if (!ch.isMesh || !ch.geometry || !ch.geometry.attributes || !ch.geometry.attributes.position) return;
+            var pa = ch.geometry.attributes.position;
+            var step = Math.max(1, Math.floor(pa.count / 100));
+            for (var vi = 0; vi < pa.count; vi += step) {
+              tv.fromBufferAttribute(pa, vi).applyMatrix4(ch.matrixWorld);
+              if (tv.z < alBox.min.z * 0.45) { negY += tv.y; negC++; }
+              else if (tv.z > alBox.max.z * 0.45) { posY += tv.y; posC++; }
+            }
           });
+          if (negC > 0 && posC > 0 && (negY / negC) > (posY / posC) * 1.06) {
+            model.rotation.y += Math.PI;
+            model.updateMatrixWorld(true);
+          }
+        }
+        alBox.setFromObject(model);
+        alBox.getSize(alSize);
+      }
 
-          // Apply exact verified orientation so EVERY GLB car nose faces -Z (forward, never in reverse!)
-          model.rotation.set(0, spec.rotY || 0, 0);
-          model.position.set(0, 0, 0);
-          model.scale.setScalar(1);
-          model.updateMatrixWorld(true);
-          var alBox = new THREE.Box3().setFromObject(model);
-          var alSize = new THREE.Vector3();
-          alBox.getSize(alSize);
-          var curLen = Math.max(alSize.x, alSize.z);
-          var sc = curLen > 0.001 ? spec.targetLen / curLen : 1;
-          model.scale.setScalar(sc);
-          model.updateMatrixWorld(true);
-          var fBox = new THREE.Box3().setFromObject(model);
-          var fCen = new THREE.Vector3();
-          fBox.getCenter(fCen);
-          model.position.x -= fCen.x;
-          model.position.z -= fCen.z;
-          model.position.y -= fBox.min.y;
-          model.updateMatrixWorld(true);
+      var curLen = Math.max(alSize.x, alSize.z);
+      var sc = curLen > 0.0001 ? spec.targetLen / curLen : 1;
+      model.scale.setScalar(sc);
+      model.updateMatrixWorld(true);
 
-                    // Hide procedural shell & fallback wheels once GLB is ready!
+      var fBox = new THREE.Box3().setFromObject(model);
+      var fCen = new THREE.Vector3();
+      fBox.getCenter(fCen);
+      model.position.x -= fCen.x;
+      model.position.z -= fCen.z;
+      model.position.y -= fBox.min.y;
+      model.updateMatrixWorld(true);
+      return model;
+    }
+
+    function loadSoundCarGlb(spec, bodyGrp, fallbackMeshes, fallbackWheels, cabinGroup) {
+      if (!window.GLTFLoader) return;
+      function attachScene(rawScene) {
+        try {
+          var model = normalizeCarGlb(rawScene, spec);
+          // Hide procedural shell & fallback wheels once the real GLB is ready!
           for (var i = 0; i < fallbackMeshes.length; i++) fallbackMeshes[i].visible = false;
           for (var w = 0; w < fallbackWheels.length; w++) fallbackWheels[w].visible = false;
           bodyGrp.add(model);
-          if (cabinGroup) bodyGrp.add(cabinGroup);
-          console.log("[SoundCar GLB] Carregado:", spec.soundName);
+          if (cabinGroup) {
+            // Keep pulsing LED bar & speakers visible on top of Carro de Som while hiding rough box inside closed cars
+            if (spec.model !== 'carro_de_som') cabinGroup.visible = false;
+            else bodyGrp.add(cabinGroup);
+          }
+          console.log('[Car GLB] Carregado:', spec.soundName);
+        } catch (err) {
+          console.warn('[Car GLB] Erro ao montar', spec.soundName, err);
+        }
+      }
+
+      if (_carGlbCache[spec.glbUrl]) {
+        attachScene(_carGlbCache[spec.glbUrl]);
+        return;
+      }
+      if (_carGlbLoading[spec.glbUrl]) {
+        _carGlbLoading[spec.glbUrl].push(attachScene);
+        return;
+      }
+      _carGlbLoading[spec.glbUrl] = [attachScene];
+
+      var loader = new window.GLTFLoader();
+      loader.load(
+        spec.glbUrl,
+        function (gltf) {
+          var rawScene = gltf.scene || (gltf.scenes && gltf.scenes[0]);
+          if (!rawScene) return;
+          _carGlbCache[spec.glbUrl] = rawScene;
+          var list = _carGlbLoading[spec.glbUrl] || [];
+          delete _carGlbLoading[spec.glbUrl];
+          for (var li = 0; li < list.length; li++) list[li](rawScene);
         },
         undefined,
-          function (err) {
-            console.warn("[SoundCar GLB] Fallback procedural para", spec.soundName, err);
-          }
-        );
-      }
-      if (typeof fetch === 'function') {
-        fetch(spec.glbUrl, { method: 'HEAD' }).then(function (res) {
-          if (!res || !res.ok) return;
-          var ct = (res.headers && res.headers.get('content-type')) || '';
-          if (/text\/html/i.test(ct)) return;
-          doLoad();
-        }).catch(function () {});
-      } else {
-        doLoad();
-      }
+        function (err) {
+          delete _carGlbLoading[spec.glbUrl];
+          console.warn('[Car GLB] Fallback procedural para', spec.soundName, err);
+        }
+      );
     }
 
     function makeSoundCar(spec) {
@@ -483,9 +788,6 @@
       ];
       if (!spec.hasBed) {
         npcs.push(makeCabinNpc(0xfacc15, pick(skinPalette), 0x0f0e0d, 0.0, 0.58, 0.62, false, false));
-      } else if (spec.model === "saveiro") {
-        // Extra party friend riding/vibing in the Saveiro pickup bed behind the cab!
-        npcs.push(makeCabinNpc(0xec4899, pick(skinPalette), 0x1c1512, 0.0, 0.68, 1.05, false, true));
       }
       for (var ni = 0; ni < npcs.length; ni++) cabinGrp.add(npcs[ni].g);
 
@@ -997,14 +1299,23 @@
 
     function normalizeTwoWheelerGlb(rawScene, targetLen, yawOffset) {
       var model = rawScene.clone(true);
+      var allowShadow = !isMobileTraffic && !_tPerf.isSoftwareGl;
       model.traverse(function (ch) {
         if (!ch.isMesh) return;
-        ch.castShadow = true;
-        ch.receiveShadow = true;
+        ch.castShadow = allowShadow;
+        ch.receiveShadow = allowShadow;
         var mats = Array.isArray(ch.material) ? ch.material : (ch.material ? [ch.material] : []);
         for (var mi = 0; mi < mats.length; mi++) {
-          if (mats[mi] && typeof mats[mi].envMapIntensity === 'number') {
-            mats[mi].envMapIntensity = Math.max(mats[mi].envMapIntensity, 1.3);
+          var mt = mats[mi];
+          if (!mt) continue;
+          if (mt.transmission && mt.transmission > 0) {
+            mt.transmission = 0;
+            mt.transparent = true;
+            mt.opacity = 0.40;
+            mt.depthWrite = false;
+          }
+          if (typeof mt.envMapIntensity === 'number') {
+            mt.envMapIntensity = Math.max(mt.envMapIntensity, 1.25);
           }
         }
       });
@@ -1020,7 +1331,6 @@
         model.rotation.y += yawOffset;
         model.updateMatrixWorld(true);
       } else {
-        // Auto-detect front vs rear along Z using semantic mesh/node names (game forward is -Z)
         var frontZ = 0, frontN = 0, rearZ = 0, rearN = 0;
         var nb = new THREE.Box3(), nc = new THREE.Vector3();
         model.traverse(function (ch) {
@@ -1055,31 +1365,27 @@
     }
 
     function probeAndLoadTwoWheelerGlb(kind, url, targetLen, yawOffset) {
-      if (!window.GLTFLoader || typeof fetch !== 'function') return;
-      fetch(url, { method: 'HEAD' }).then(function (res) {
-        if (!res || !res.ok) return;
-        var ct = (res.headers && res.headers.get('content-type')) || '';
-        if (/text\/html/i.test(ct)) return;
-        new window.GLTFLoader().load(url, function (gltf) {
-          var scn = gltf.scene || (gltf.scenes && gltf.scenes[0]);
-          if (!scn) return;
-          customTwoWheelerGlbs[kind] = { scene: scn, targetLen: targetLen, yawOffset: yawOffset };
-          var list = customTwoWheelerWaiters[kind];
-          customTwoWheelerWaiters[kind] = [];
-          for (var i = 0; i < list.length; i++) list[i](scn, targetLen, yawOffset);
-        }, undefined, function () {});
-      }).catch(function () {});
+      if (!window.GLTFLoader) return;
+      new window.GLTFLoader().load(url, function (gltf) {
+        var scn = gltf.scene || (gltf.scenes && gltf.scenes[0]);
+        if (!scn) return;
+        customTwoWheelerGlbs[kind] = { scene: scn, targetLen: targetLen, yawOffset: yawOffset };
+        var list = customTwoWheelerWaiters[kind];
+        customTwoWheelerWaiters[kind] = [];
+        for (var i = 0; i < list.length; i++) list[i](scn, targetLen, yawOffset);
+        console.log('[TwoWheeler GLB] Carregado:', url);
+      }, undefined, function (err) {
+        console.warn('[TwoWheeler GLB] Falha ao carregar', url, err);
+      });
     }
-    probeAndLoadTwoWheelerGlb('moto', '/models/moto.glb', 2.02);
-    // bicicleta.glb (sports_bike) was authored facing +Z (handlebar z=+0.32, seat z=-0.23);
-    // rotating Math.PI aligns handlebar to -Z (game forward) and chain to +X (right side).
-    probeAndLoadTwoWheelerGlb('bike', '/models/bicicleta.glb', 1.76, Math.PI);
+    // Load the real Vespa GLB present in /assets/models/ (no 404 HEAD requests!)
+    probeAndLoadTwoWheelerGlb('moto', '/models/vespa_moto.glb', 1.98);
 
     function makeSpokedWheel(outerR, tireThick, rimR, spokeCount, matTire, matRim) {
       var wg = new THREE.Group();
       var tire = new THREE.Mesh(new THREE.TorusGeometry(outerR - tireThick * 0.5, tireThick * 0.5, 8, 18), matTire);
       tire.rotation.y = Math.PI / 2;
-      tire.castShadow = true;
+      tire.castShadow = !_tFast;
       wg.add(tire);
       var rim = new THREE.Mesh(new THREE.TorusGeometry(rimR, Math.max(0.014, tireThick * 0.22), 6, 16), matRim);
       rim.rotation.y = Math.PI / 2;
@@ -1242,8 +1548,19 @@
         legHip.add(knee); hipPiv.add(legHip);
       }
       bikeBody.add(riderGroup);
+      var motoRiderActor = { g: riderGroup, rig: hipPiv, legs: [], arms: [] };
+      attachNpcGlb(motoRiderActor, hipPiv, {
+        topColor: pick([0x1f2428, 0x7c2020, 0x243b5a, 0x2b3036]),
+        bottomColor: pick(pantsPalette),
+        heightScale: 0.96 + Math.random() * 0.08,
+        weightScale: 0.92 + Math.random() * 0.16,
+        poseMode: 'moto',
+        mountParent: riderGroup,
+        yOff: 0.12,
+        disableShadow: true,
+      });
       root.add(g);
-      return { g: g, bikeBody: bikeBody, wheels: wheels, riderGroup: riderGroup, radius: 0.78 };
+      return { g: g, bikeBody: bikeBody, wheels: wheels, riderGroup: riderGroup, riderActor: motoRiderActor, radius: 0.78 };
     }
 
     // === 3. Bicycle + Detachable Pedaling Cyclist ===
@@ -1359,8 +1676,19 @@
         riderGroup.add(lp); legs.push(lp);
       }
       bikeBody.add(riderGroup);
+      var bikeRiderActor = { g: riderGroup, rig: hipPiv, legs: legs, arms: [] };
+      attachNpcGlb(bikeRiderActor, [hipPiv, legs[0], legs[1]], {
+        topColor: pick(shirtPalette),
+        bottomColor: pick(pantsPalette),
+        heightScale: 0.94 + Math.random() * 0.10,
+        weightScale: 0.88 + Math.random() * 0.16,
+        poseMode: 'bike',
+        mountParent: riderGroup,
+        yOff: 0.14,
+        disableShadow: true,
+      });
       root.add(g);
-      return { g: g, bikeBody: bikeBody, wheels: wheels, legs: legs, riderGroup: riderGroup, radius: 0.62 };
+      return { g: g, bikeBody: bikeBody, wheels: wheels, legs: legs, riderGroup: riderGroup, riderActor: bikeRiderActor, radius: 0.62 };
     }
 
     // === 4. Pedestrian (Adult or Child) ===
@@ -1398,11 +1726,24 @@
         var lm = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.86, 0.13), pants);
         lm.position.y = -0.43; lm.castShadow = true; lp.add(lm); rig.add(lp); legs.push(lp);
       }
+      var hSc = isChild ? (0.60 + Math.random() * 0.10) : (0.88 + Math.random() * 0.22);
+      var wSc = isChild ? (0.82 + Math.random() * 0.14) : (0.84 + Math.random() * 0.36);
+      var procChildren = collectDirectMeshes(rig);
       root.add(g);
-      return {
-        g: g, rig: rig, arms: arms, legs: legs, isChild: isChild, radius: isChild ? 0.30 : 0.38,
+      var pedObj = {
+        g: g, rig: rig, arms: arms, legs: legs, isChild: isChild, radius: isChild ? 0.30 : 0.38 * Math.max(0.95, wSc),
         skinHex: skinHex, shirtHex: shirtHex, pantsHex: pantsHex, hairHex: hairHex,
+        heightScale: hSc, weightScale: wSc,
       };
+      attachNpcGlb(pedObj, procChildren, {
+        topColor: shirtHex,
+        bottomColor: pantsHex,
+        heightScale: hSc,
+        weightScale: wSc,
+        poseMode: 'stand',
+        mountParent: rig,
+      });
+      return pedObj;
     }
 
     function spawnFallenPed(x, z, vx, vz, yaw, isChild, fx, sound) {
@@ -1471,8 +1812,7 @@
       prop.visible = false;
       arms[1].add(prop);
 
-      root.add(g);
-      return {
+      var attObj = {
         id: station.id,
         g: g, rig: rig, arms: arms, legs: legs, prop: prop,
         homeX: station.x, homeZ: station.z + 1.15,
@@ -1485,6 +1825,17 @@
         serviceKind: null,
         onComplete: null,
       };
+      attachNpcGlb(attObj, collectDirectMeshes(rig), {
+        topColor: 0x1d4ed8,
+        bottomColor: 0x1f2937,
+        heightScale: 0.96 + Math.random() * 0.10,
+        weightScale: 0.92 + Math.random() * 0.18,
+        poseMode: 'stand',
+        mountParent: rig,
+        handProp: prop,
+      });
+      root.add(g);
+      return attObj;
     }
 
     function syncAttendants(stations) {
@@ -1604,9 +1955,11 @@
         { kind: 'car', color: 0xe2e8f0, speed: 7.6, pickup: false, routineIdx: 1 },
         { kind: 'car', color: 0x2563eb, speed: 7.2, pickup: true, routineIdx: 2 },
         { kind: 'car', model: 'uno', color: 0x475569, speed: 7.0, routineIdx: 3 },
-        // Light ambient bike & moto on outer avenue
-        { kind: 'moto', speed: 8.8, initX: -30, initZ: -33.4, initDir: -1 },
-        { kind: 'bike', speed: 3.8, initX: 12, initZ: 39.6, initDir: 1 },
+        // 2 Vespa GLB motos & 2 bicycles right near the workshop and avenues so they are always visible!
+        { kind: 'moto', speed: 8.8, initX: -8, initZ: 5.4, initDir: 1 },
+        { kind: 'moto', speed: 8.2, initX: -24, initZ: -33.4, initDir: -1 },
+        { kind: 'bike', speed: 3.9, initX: 6, initZ: 5.8, initDir: 1 },
+        { kind: 'bike', speed: 3.6, initX: 12, initZ: 39.6, initDir: 1 },
       ];
       for (var i = 0; i < specs.length; i++) {
         var sp = specs[i];
@@ -1642,6 +1995,7 @@
           wheels: built.wheels,
           legs: built.legs || null,
           riderGroup: built.riderGroup || null,
+          riderActor: built.riderActor || null,
           radius: built.radius,
           baseSpeed: sp.speed,
           curSpeed: sp.speed,
@@ -1908,7 +2262,7 @@
       g.position.set(x, 0, z);
       root.add(g);
 
-      return {
+      var copObj = {
         g: g, rig: rig, arms: arms, legs: legs, gun: gun,
         car: car,
         slotIdx: slotIdx,
@@ -1926,6 +2280,16 @@
         aiming: false,
         recoilT: 0,
       };
+      attachNpcGlb(copObj, collectDirectMeshes(rig), {
+        topColor: 0x162447,
+        bottomColor: 0x0f172a,
+        heightScale: 0.98 + Math.random() * 0.10,
+        weightScale: 0.98 + Math.random() * 0.16,
+        poseMode: 'aim',
+        mountParent: rig,
+        handProp: gun,
+      });
+      return copObj;
     }
 
     function deployOfficersFromCar(car, world, fx, sound) {
@@ -2026,7 +2390,7 @@
       }
       g.position.set(x, 0, z);
       root.add(g);
-      return {
+      var bObj = {
         g: g, rig: rig, arms: arms, legs: legs,
         role: role, isChild: isChild,
         homeX: x, homeZ: z, x: x, z: z,
@@ -2034,6 +2398,16 @@
         dir: Math.random() < 0.5 ? 1 : -1,
         radius: isSwim ? 0.45 : 0.35,
       };
+      attachNpcGlb(bObj, collectDirectMeshes(rig), {
+        topColor: isChild ? pick([0x38bdf8, 0xfacc15, 0x22c55e]) : bikiniHex,
+        bottomColor: bikiniHex,
+        heightScale: isChild ? (0.62 + Math.random() * 0.08) : (0.90 + Math.random() * 0.14),
+        weightScale: isChild ? 0.86 : (0.86 + Math.random() * 0.22),
+        poseMode: isSun ? 'sun' : (isSwim ? 'swim' : 'stand'),
+        mountParent: rig,
+        disableShadow: true,
+      });
+      return bObj;
     }
 
     var beachExtras = []; // vendors, soccer match, footvolley match, dog walkers on leashes
@@ -2119,7 +2493,17 @@
       }
       g.position.set(x, -0.05, z);
       root.add(g);
-      return { g: g, rig: rig, arms: arms, legs: legs, homeX: x, homeZ: z, x: x, z: z, phase: Math.random() * 6.28 };
+      var sObj = { g: g, rig: rig, arms: arms, legs: legs, homeX: x, homeZ: z, x: x, z: z, phase: Math.random() * 6.28 };
+      attachNpcGlb(sObj, collectDirectMeshes(rig), {
+        topColor: jerseyHex,
+        bottomColor: shortsHex,
+        heightScale: 0.92 + Math.random() * 0.16,
+        weightScale: 0.88 + Math.random() * 0.26,
+        poseMode: 'stand',
+        mountParent: rig,
+        disableShadow: true,
+      });
+      return sObj;
     }
 
     function makeDogMesh(coatHex) {
@@ -2436,6 +2820,7 @@
       a.arms[0].rotation.x = -sw * 0.7; a.arms[1].rotation.x = sw * 0.7;
       a.g.position.set(a.x, world.groundY(a.x, a.z), a.z);
       a.g.rotation.y = a.yaw;
+      if (a.glbRig) syncNpcGlbPose(a, 'stand');
       return false;
     }
 
@@ -2615,6 +3000,9 @@
           csh.arms[1].rotation.x *= 0.85;
           csh.arms[0].rotation.x = Math.sin(csh.phase) * 0.04;
         }
+        if (csh.glbRig && ((csh.x - focusX) * (csh.x - focusX) + (csh.z - focusZ) * (csh.z - focusZ)) < (_tFast ? 1400 : 3600)) {
+          syncNpcGlbPose(csh, 'stand');
+        }
       }
 
       // Update Shoppers (enter Conveniência, browse Monster cooler, pay cashier, visit Mercado/Roupas!)
@@ -2626,6 +3014,7 @@
           shp.legs[0].rotation.x *= 0.82; shp.legs[1].rotation.x *= 0.82;
           shp.arms[0].rotation.x *= 0.82;
           shp.arms[1].rotation.x = wp.payKind ? (0.8 + Math.sin(sirenPhase * 0.4) * 0.15) : (shp.arms[1].rotation.x * 0.82);
+          if (shp.glbRig) syncNpcGlbPose(shp, 'stand');
           if (shp.waitT <= 0) shp.wpIdx = (shp.wpIdx + 1) % shp.route.length;
         } else if (walkActorToward(shp, wp.x, wp.z, 1.38, dt, world)) {
           if (wp.wait) {
@@ -2704,7 +3093,37 @@
         }
         a.g.position.set(a.x, world.groundY(a.x, a.z), a.z);
         a.g.rotation.y = a.yaw;
+        if (a.glbRig && ((a.x - focusX) * (a.x - focusX) + (a.z - focusZ) * (a.z - focusZ)) < (_tFast ? 1800 : 4800)) {
+          syncNpcGlbPose(a, 'stand');
+        }
         void distToTgt;
+      }
+
+      // Pulse Sound-System Cars LEDs, speaker cones & cabin vibing NPCs smoothly!
+      for (var sciU = 0; sciU < soundCars.length; sciU++) {
+        var scvU = soundCars[sciU];
+        var scDistSq = (scvU.x - focusX) * (scvU.x - focusX) + (scvU.z - focusZ) * (scvU.z - focusZ);
+        if (scDistSq > (_tFast ? 2200 : 6400)) continue;
+        var pulseU = musicActive ? (0.35 + musicBeat * 0.65) : 0.25;
+        var beatWaveU = Math.sin(sirenPhase * 0.85 + sciU * 1.4);
+        var bounceU = (musicActive ? musicBeat : (0.5 + 0.5 * beatWaveU)) * 0.08;
+        if (scvU.ledBar) scvU.ledBar.scale.set(1 + bounceU * 1.5, 1 + bounceU * 4.2, 1);
+        if (scvU.cabinGlow) scvU.cabinGlow.material.opacity = musicActive ? (0.08 + musicBeat * 0.28) : 0.08;
+        if (scvU.spkCones && scvU.spkCones.length) {
+          var coneScU = 1 + (musicActive ? musicBeat * 0.34 : 0.06 * Math.abs(beatWaveU));
+          for (var spkU = 0; spkU < scvU.spkCones.length; spkU++) {
+            scvU.spkCones[spkU].scale.set(coneScU, 1 + bounceU * 2.8, coneScU);
+          }
+        }
+        if (scvU.vibingNpcs && scvU.model === 'carro_de_som') {
+          for (var viU = 0; viU < scvU.vibingNpcs.length; viU++) {
+            var vnU = scvU.vibingNpcs[viU];
+            var phU = sirenPhase * 0.92 + vnU.phaseOff;
+            vnU.body.position.y = Math.sin(phU) * (musicActive ? (0.045 + musicBeat * 0.05) : 0.025);
+            if (vnU.head) vnU.head.rotation.x = Math.sin(phU * 1.05) * (0.20 + pulseU * 0.20);
+            if (vnU.glbRig) syncNpcGlbPose(vnU, vnU.isBedDancer ? 'stand' : 'cabin');
+          }
+        }
       }
 
       var closestPoliceD = 999;
@@ -3013,6 +3432,10 @@
             v.phase += dt * v.curSpeed * 2.1;
             v.legs[0].rotation.x = Math.sin(v.phase) * 0.65;
             v.legs[1].rotation.x = -Math.sin(v.phase) * 0.65;
+            if (v.riderActor && v.riderActor.glbRig && (vdx * vdx + vdz * vdz) < (_tFast ? 1800 : 4800)) {
+              v.riderActor._pedPhase = v.phase;
+              syncNpcGlbPose(v.riderActor, 'bike');
+            }
           }
         }
 
@@ -3093,7 +3516,9 @@
         if (pd.carried) { pd.g.visible = false; continue; }
         pd.g.visible = true;
         var pdx = pd.x - focusX, pdz = pd.z - focusZ;
-        applyShadowLod(pd, pd.g, (pdx * pdx + pdz * pdz) < pedLodSq);
+        var pDistSq = pdx * pdx + pdz * pdz;
+        setNpcGlbLod(pd, pDistSq < (_tFast ? 1200 : 2600));
+        applyShadowLod(pd, pd.g, pDistSq < pedLodSq);
 
         if (!pd.fallen && !pd.home && (Math.abs(pd.x - focusX) > 96 || Math.abs(pd.z - focusZ) > 96)) {
           placePedOnSidewalk(pd, focusX, focusZ, focusYaw, focusSpeed, false);
@@ -3165,6 +3590,7 @@
           var fpy = world.groundY(pd.x, pd.z);
           pd.g.position.set(pd.x, fpy, pd.z);
           pd.g.rotation.y = pd.yaw;
+          if (pd.glbRig && (pdx * pdx + pdz * pdz) < (_tFast ? 1800 : 5200)) syncNpcGlbPose(pd, 'stand');
           continue;
         }
 
@@ -3187,6 +3613,7 @@
         var py = world.groundY(pd.x, pd.z);
         pd.g.position.set(pd.x, py + Math.abs(Math.sin(pd.phase)) * (pd.isChild ? 0.04 : 0.02), pd.z);
         pd.g.rotation.y = pd.yaw;
+        if (pd.glbRig && (pdx * pdx + pdz * pdz) < (_tFast ? 1800 : 5200)) syncNpcGlbPose(pd, 'stand');
       }
       // Animate beach swimmers bobbing in waves, sunbathers & playing kids!
       var beachCullSq = _tFast ? (72 * 72) : (160 * 160);
@@ -3194,7 +3621,9 @@
         var bn = beachNpcs[bi];
         var bdx = (bn.x != null ? bn.x : bn.homeX) - focusX;
         var bdz = (bn.z != null ? bn.z : bn.homeZ) - focusZ;
-        if (!bn.fallen && (bdx * bdx + bdz * bdz) > beachCullSq) continue;
+        var bDistSq = bdx * bdx + bdz * bdz;
+        setNpcGlbLod(bn, bDistSq < (_tFast ? 1200 : 2600));
+        if (!bn.fallen && bDistSq > beachCullSq) continue;
         if (bn.fallen) {
           bn.fallTimer -= dt;
           bn.fallAngle = (bn.fallAngle || 0) + (1.48 - (bn.fallAngle || 0)) * Math.min(1, dt * 10);
@@ -3217,6 +3646,7 @@
           bn.arms[0].rotation.x = 0.8 + Math.sin(bn.phase * 1.6) * 0.7;
           bn.arms[1].rotation.x = 0.8 - Math.sin(bn.phase * 1.6) * 0.7;
           bn.g.rotation.y = Math.sin(bn.phase * 0.22) * 0.6;
+          if (bn.glbRig) syncNpcGlbPose(bn, 'swim');
         } else if (bn.role === 'kidPlay') {
           bn.z = bn.homeZ + Math.sin(bn.phase * 0.42) * 2.8;
           bn.x = bn.homeX + Math.cos(bn.phase * 0.36) * 1.6;
@@ -3227,6 +3657,7 @@
           bn.legs[0].rotation.x = swK; bn.legs[1].rotation.x = -swK;
           bn.arms[0].rotation.x = -swK * 0.9; bn.arms[1].rotation.x = swK * 0.9;
           bn.g.rotation.y = Math.atan2(Math.cos(bn.phase * 0.36), Math.cos(bn.phase * 0.42));
+          if (bn.glbRig) syncNpcGlbPose(bn, 'stand');
         } else {
           // Sunbather resting peacefully on beach towel
           var gyS = world.groundY(bn.homeX, bn.homeZ);
@@ -3251,6 +3682,7 @@
           va.legs[0].rotation.x = vsw; va.legs[1].rotation.x = -vsw;
           va.arms[0].rotation.x = -0.35; // holding cooler strap
           va.arms[1].rotation.x = 1.6 + Math.sin(ex.phase * 1.3) * 0.25; // waving to sell!
+          if (va.glbRig && ((ex.x - focusX) * (ex.x - focusX) + (ex.z - focusZ) * (ex.z - focusZ)) < beachCullSq) syncNpcGlbPose(va, 'stand');
         } else if (ex.kind === 'soccer') {
           ex.t += dt * 0.85;
           if (ex.t >= 1.0) {
@@ -3279,6 +3711,7 @@
             plS.legs[0].rotation.x = sp === ex.idx && ex.t > 0.82 ? -0.95 : ssw;
             plS.legs[1].rotation.x = -ssw;
             plS.arms[0].rotation.x = -ssw * 0.6; plS.arms[1].rotation.x = ssw * 0.6;
+            if (plS.glbRig && ((plS.x - focusX) * (plS.x - focusX) + (plS.z - focusZ) * (plS.z - focusZ)) < beachCullSq) syncNpcGlbPose(plS, 'stand');
           }
         } else if (ex.kind === 'footvolley') {
           ex.t += dt * 0.68;
@@ -3303,6 +3736,7 @@
             pF.arms[0].rotation.x = 0.25 + ready; pF.arms[1].rotation.x = 0.25 - ready;
             pF.legs[0].rotation.x = jumpF > 0.08 ? -0.85 : ready * 0.6;
             pF.legs[1].rotation.x = jumpF > 0.08 ? 0.35 : -ready * 0.6;
+            if (pF.glbRig && ((pF.homeX - focusX) * (pF.homeX - focusX) + (pF.homeZ - focusZ) * (pF.homeZ - focusZ)) < beachCullSq) syncNpcGlbPose(pF, 'stand');
           }
         } else if (ex.kind === 'dogWalker') {
           ex.z += ex.dir * ex.spd * dt;
@@ -3316,6 +3750,7 @@
           var wsw = Math.sin(ex.phase) * 0.42;
           wpD.legs[0].rotation.x = wsw; wpD.legs[1].rotation.x = -wsw;
           wpD.arms[0].rotation.x = -wsw * 0.6; wpD.arms[1].rotation.x = 0.48;
+          if (wpD.glbRig && ((ex.x - focusX) * (ex.x - focusX) + (ex.z - focusZ) * (ex.z - focusZ)) < beachCullSq) syncNpcGlbPose(wpD, 'stand');
           // Dog trots slightly ahead and to the right on a visible leash!
           var dogX = ex.x + 0.58;
           var dogZ = ex.z + ex.dir * 1.15;
@@ -3442,6 +3877,7 @@
           }
           cop.g.position.set(cop.x, world.groundY(cop.x, cop.z), cop.z);
           cop.g.rotation.y = cop.yaw;
+          if (cop.glbRig) syncNpcGlbPose(cop, 'aim');
         } else {
           // Wanted cleared or player dead: walk back toward patrol car and board it!
           var homeCar = cop.car;
@@ -3464,6 +3900,7 @@
           cop.arms[0].rotation.x = -rsw * 0.6; cop.arms[1].rotation.x = rsw * 0.5;
           cop.g.position.set(cop.x, world.groundY(cop.x, cop.z), cop.z);
           cop.g.rotation.y = cop.yaw;
+          if (cop.glbRig) syncNpcGlbPose(cop, 'stand');
         }
       }
 
@@ -3537,6 +3974,9 @@
       if (kindOrModel === 'bus') return { hw: 1.18, hl: 3.74 };
       if (kindOrModel === 'tractor') return { hw: 0.92, hl: 1.56 };
       if (kindOrModel === 'trike') return { hw: 0.64, hl: 1.32 };
+      if (kindOrModel === 'civic_type_r') return { hw: 0.88, hl: 2.10 };
+      if (kindOrModel === 'civic_eg6') return { hw: 0.84, hl: 1.98 };
+      if (kindOrModel === 'byd_seagull') return { hw: 0.84, hl: 1.86 };
       return { hw: 0.81, hl: 1.78 };
     }
 

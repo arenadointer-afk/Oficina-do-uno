@@ -34,19 +34,19 @@
   };
   var liteMode = isSoftwareGl || isMobile;
   var shadowFrameCounter = 0;
-  var dynamicDpr = isSoftwareGl ? 1 : (isMobile ? 1 : Math.min(window.devicePixelRatio || 1, 1.5));
-  var minDynamicDpr = isMobile ? 0.68 : 0.85;
+  var dynamicDpr = isSoftwareGl ? 1 : (isLowMidMobile ? 0.92 : (isMobile ? Math.min(window.devicePixelRatio || 1, 1.25) : Math.min(window.devicePixelRatio || 1, 1.5)));
+  var minDynamicDpr = isLowMidMobile ? 0.65 : (isMobile ? 0.72 : 0.85);
   var emaFrameMs = 16.6;
   var governorCooldown = 2.0;
   var bloomAutoDisabled = false;
 
   function getTargetPixelRatio() {
     if (isSoftwareGl) return 1;
-    var cap = liteMode ? (isMobile ? 1 : 1.15) : (isMobile ? 1 : Math.min(window.devicePixelRatio || 1, 1.5));
+    var cap = isLowMidMobile ? 1.0 : (isMobile ? 1.25 : (liteMode ? 1.15 : Math.min(window.devicePixelRatio || 1, 1.5)));
     return Math.max(minDynamicDpr, Math.min(cap, dynamicDpr));
   }
 
-  // === Renderer — ACESFilmicToneMapping + Exposure 0.90 ===
+  // === Renderer — ACESFilmicToneMapping + Dynamic Remastered Exposure ===
   var renderer = new THREE.WebGLRenderer({
     antialias: !isSoftwareGl && !isMobile,
     powerPreference: 'high-performance',
@@ -57,22 +57,20 @@
     renderer.outputEncoding = THREE.sRGBEncoding;
   }
   renderer.toneMapping = THREE.ACESFilmicToneMapping;
-  renderer.toneMappingExposure = 0.90;
+  renderer.toneMappingExposure = 1.04;
   renderer.shadowMap.enabled = !liteMode && !isSoftwareGl;
   renderer.shadowMap.type = THREE.PCFShadowMap || THREE.PCFSoftShadowMap;
-  if (isMobile) {
-    renderer.shadowMap.autoUpdate = false;
-    renderer.shadowMap.needsUpdate = renderer.shadowMap.enabled;
-  }
+  renderer.shadowMap.autoUpdate = false;
+  renderer.shadowMap.needsUpdate = renderer.shadowMap.enabled;
   renderer.setPixelRatio(getTargetPixelRatio());
   renderer.setSize(window.innerWidth, window.innerHeight);
   $('canvas-host').appendChild(renderer.domElement);
 
   var scene = new THREE.Scene();
-  var camera = new THREE.PerspectiveCamera(60, window.innerWidth / window.innerHeight, 0.2, isMobile ? 165 : 260);
+  var camera = new THREE.PerspectiveCamera(60, window.innerWidth / window.innerHeight, 0.2, isMobile ? 185 : 265);
 
   // Build Textures, FX Pool, World, Living Traffic/NPCs, Fiat Uno-S & Mechanic
-  var maxAniso = (isSoftwareGl || isMobile) ? 1 : Math.min(4, renderer.capabilities.getMaxAnisotropy() || 1);
+  var maxAniso = (isSoftwareGl || isLowMidMobile) ? 1 : (isMobile ? 2 : Math.min(4, renderer.capabilities.getMaxAnisotropy() || 1));
   var tex = window.UnoTex.createAll(maxAniso, isMobile || isSoftwareGl);
   var sound = window.UnoSound;
   var fx = window.createEffects(scene, tex);
@@ -91,17 +89,17 @@
       composer.addPass(new window.RenderPass(scene, camera));
       bloomPass = new window.UnrealBloomPass(
         new THREE.Vector2(Math.max(1, Math.floor(cw / 4)), Math.max(1, Math.floor(ch / 4))),
-        0.20,
-        0.32,
-        0.96
+        0.24,
+        0.36,
+        0.92
       );
       composer.addPass(bloomPass);
       var gradeShader = {
         uniforms: {
           tDiffuse: { value: null },
-          uContrast: { value: 1.045 },
-          uSaturation: { value: 1.08 },
-          uVignette: { value: 0.22 },
+          uContrast: { value: 1.06 },
+          uSaturation: { value: 1.12 },
+          uVignette: { value: 0.20 },
         },
         vertexShader: [
           'varying vec2 vUv;',
@@ -1602,13 +1600,14 @@
     if (cockpit) cockpit.setVisible(false);
   }
   function getActiveCarHoodColor() {
-    if (activeKind === 'uno') return 0x5E1418;
+    if (activeKind === 'uno') return 0x6b141a;
     if (!hijacked) return 0x475569;
     if (hijacked.model === 'police') return 0x0f1f3d;
     if (hijacked.model === 'gol_gti') return 0xb91c1c;
-    if (hijacked.model === 'uno_1994') return 0xe2e8f0;
+    if (hijacked.model === 'civic_eg6') return 0xeab308;
+    if (hijacked.model === 'civic_type_r') return 0xdc2626;
+    if (hijacked.model === 'byd_seagull') return 0x38bdf8;
     if (hijacked.model === 'carro_de_som') return 0xf59e0b;
-    if (hijacked.model === 'saveiro') return 0x2563eb;
     if (hijacked.model === 'bus') return 0xf5f5f4;
     if (hijacked.model === 'tractor') return 0x15803d;
     if (typeof hijacked.color === 'number') return hijacked.color;
@@ -2250,9 +2249,10 @@
         : cm === 'tractor' ? 'Pegar Trator (E)'
         : cm === 'trike' ? 'Pegar Triciclo (E)'
         : cm === "gol_gti" ? "Pegar Gol GTI (E)"
-        : cm === "uno_1994" ? "Pegar Uno 1994 (E)"
+        : cm === "civic_eg6" ? "Pegar Civic EG6 (E)"
+        : cm === "civic_type_r" ? "Pegar Civic Type R (E)"
+        : cm === "byd_seagull" ? "Pegar BYD Seagull (E)"
         : cm === "carro_de_som" ? "Pegar Carro de Som (E)"
-        : cm === "saveiro" ? "Pegar Saveiro (E)"
         : cm === 'police' ? 'Pegar Viatura (E)'
         : 'Pegar Carro (E)';
     }
@@ -2282,8 +2282,18 @@
     var isHeavy = isBus || isTractor;
     var flatPenalty = (isCar && v.flatTire) ? 0.56 : 1.0;
     var dmgPenalty = isCar ? Math.max(0.45, 1 - (v.damage || 0) * 0.0045) : 1.0;
-    var baseMax = isBike ? 13.5 : isMoto ? 38.0 : isBus ? 24.0 : isTractor ? 15.5 : isTrike ? 26.0 : (v.model === 'gol_gti' ? 38.0 : 34.5);
-    var baseAcc = isBike ? 8.5 : isMoto ? 20.0 : isBus ? 10.0 : isTractor ? 8.0 : isTrike ? 13.5 : (v.model === 'gol_gti' ? 18.5 : 16.5);
+    var baseMax = isBike ? 13.5 : isMoto ? 38.0 : isBus ? 24.0 : isTractor ? 15.5 : isTrike ? 26.0
+      : v.model === 'civic_type_r' ? 41.0
+      : v.model === 'civic_eg6' ? 38.5
+      : v.model === 'gol_gti' ? 38.0
+      : v.model === 'byd_seagull' ? 33.5
+      : 34.5;
+    var baseAcc = isBike ? 8.5 : isMoto ? 20.0 : isBus ? 10.0 : isTractor ? 8.0 : isTrike ? 13.5
+      : v.model === 'civic_type_r' ? 20.0
+      : v.model === 'civic_eg6' ? 18.8
+      : v.model === 'gol_gti' ? 18.5
+      : v.model === 'byd_seagull' ? 17.5
+      : 16.5;
     var maxSp = baseMax * flatPenalty * dmgPenalty;
     var accel = baseAcc * flatPenalty;
     var thr = 0, brk = false, hb = false;
@@ -2871,7 +2881,7 @@
   function handleToggleQuality() {
     liteMode = !liteMode;
     bloomAutoDisabled = liteMode;
-    dynamicDpr = liteMode ? (isMobile ? 0.9 : 1.0) : (isMobile ? 1.0 : Math.min(window.devicePixelRatio || 1, 1.5));
+    dynamicDpr = liteMode ? (isLowMidMobile ? 0.85 : (isMobile ? 1.0 : 1.0)) : (isLowMidMobile ? 1.0 : (isMobile ? 1.25 : Math.min(window.devicePixelRatio || 1, 1.5)));
     renderer.shadowMap.enabled = !liteMode && !isSoftwareGl;
     if (renderer.shadowMap.enabled) renderer.shadowMap.needsUpdate = true;
     renderer.setPixelRatio(getTargetPixelRatio());
@@ -3000,7 +3010,11 @@
 
   // Auto-save reliably on app background / exit / close
   document.addEventListener('visibilitychange', function () {
-    if (document.hidden && started) saveGame(true);
+    if (document.hidden) {
+      if (started) saveGame(true);
+    } else {
+      lastTime = performance.now();
+    }
   });
   window.addEventListener('pagehide', function () { if (started) saveGame(true); });
   window.addEventListener('beforeunload', function () { if (started) saveGame(true); });
@@ -3380,7 +3394,22 @@
     ctx.restore();
   }
 
+  var _mpOutfitBuf = { overall: 0, shirt: 0, cap: 0 };
+  var _mpStateBuf = {
+    x: 0, y: 0, z: 0, yaw: 0, speed: 0,
+    crouching: false, airborne: false, weapon: null, dead: false,
+    driving: false, vehicleKind: null, vehicleModel: null, vehicleColor: 0x5E1418,
+    vehX: 0, vehY: 0, vehZ: 0, vehYaw: 0, vehSpeed: 0,
+    outfit: _mpOutfitBuf,
+  };
+
   function tick(now) {
+    if (document.hidden) {
+      lastTime = now;
+      if (isSoftwareGl) setTimeout(function () { tick(performance.now()); }, 250);
+      else frameId = requestAnimationFrame(tick);
+      return;
+    }
     var dt = Math.min(0.05, Math.max(0.001, (now - lastTime) * 0.001));
     lastTime = now;
     elapsed += dt;
@@ -3576,27 +3605,28 @@
       }
       mp.update(dt, localHostCar);
       var curO = outfits[outfitIdx] || outfits[0];
-      mp.sendState({
-        x: mech.state.x,
-        y: mech.state.y || 0,
-        z: mech.state.z,
-        yaw: mech.state.yaw || 0,
-        speed: mech.state.speed || 0,
-        crouching: !!(mech.isCrouching && mech.isCrouching()),
-        airborne: !!mech.state.airborne,
-        weapon: weapons.equipped || null,
-        dead: !!playerDead,
-        driving: !!driving,
-        vehicleKind: driving ? (activeKind === "uno" ? "car" : (hijacked ? hijacked.kind : "car")) : null,
-        vehicleModel: driving ? (activeKind === "uno" ? "uno" : (hijacked ? hijacked.model : "car")) : null,
-        vehicleColor: (driving && activeKind === "uno") ? 0x5E1418 : 0x334155,
-        vehX: driving ? (activeKind === "uno" ? uno.state.x : (hijacked ? hijacked.x : mech.state.x)) : mech.state.x,
-        vehY: driving ? (activeKind === "uno" ? uno.state.y : (hijackedState.y || 0)) : (mech.state.y || 0),
-        vehZ: driving ? (activeKind === "uno" ? uno.state.z : (hijacked ? hijacked.z : mech.state.z)) : mech.state.z,
-        vehYaw: driving ? (activeKind === "uno" ? uno.state.yaw : (hijacked ? hijacked.yaw : mech.state.yaw)) : (mech.state.yaw || 0),
-        vehSpeed: driving ? focusSpeed : 0,
-        outfit: { overall: curO.overall, shirt: curO.shirt, cap: curO.cap },
-      }, false);
+      _mpOutfitBuf.overall = curO.overall;
+      _mpOutfitBuf.shirt = curO.shirt;
+      _mpOutfitBuf.cap = curO.cap;
+      _mpStateBuf.x = mech.state.x;
+      _mpStateBuf.y = mech.state.y || 0;
+      _mpStateBuf.z = mech.state.z;
+      _mpStateBuf.yaw = mech.state.yaw || 0;
+      _mpStateBuf.speed = mech.state.speed || 0;
+      _mpStateBuf.crouching = !!(mech.isCrouching && mech.isCrouching());
+      _mpStateBuf.airborne = !!mech.state.airborne;
+      _mpStateBuf.weapon = weapons.equipped || null;
+      _mpStateBuf.dead = !!playerDead;
+      _mpStateBuf.driving = !!driving;
+      _mpStateBuf.vehicleKind = driving ? (activeKind === "uno" ? "car" : (hijacked ? hijacked.kind : "car")) : null;
+      _mpStateBuf.vehicleModel = driving ? (activeKind === "uno" ? "uno" : (hijacked ? hijacked.model : "car")) : null;
+      _mpStateBuf.vehicleColor = (driving && activeKind === "uno") ? 0x5E1418 : 0x334155;
+      _mpStateBuf.vehX = driving ? (activeKind === "uno" ? uno.state.x : (hijacked ? hijacked.x : mech.state.x)) : mech.state.x;
+      _mpStateBuf.vehY = driving ? (activeKind === "uno" ? uno.state.y : (hijackedState.y || 0)) : (mech.state.y || 0);
+      _mpStateBuf.vehZ = driving ? (activeKind === "uno" ? uno.state.z : (hijacked ? hijacked.z : mech.state.z)) : mech.state.z;
+      _mpStateBuf.vehYaw = driving ? (activeKind === "uno" ? uno.state.yaw : (hijacked ? hijacked.yaw : mech.state.yaw)) : (mech.state.yaw || 0);
+      _mpStateBuf.vehSpeed = driving ? focusSpeed : 0;
+      mp.sendState(_mpStateBuf, false);
     }
         fx.update(dt);
     world.updateShadowTarget(focus.x, focus.z);
@@ -3655,7 +3685,7 @@
         fuelFrac: cFuel, warnOil: cWarn,
         wetness: world.getWetness ? world.getWetness() : 0,
         nightFactor: world.getNightFactor ? world.getNightFactor() : 0,
-        musicPlaying: musicTracks.length > 0 && musicEnabled,
+        musicPlaying: musicTracks.length > 0 && !sound.muted && musicVolume > 0.01,
         lookYaw: fpLookYaw, lookPitch: fpLookPitch,
         isCar: true,
       }, camera);
@@ -3754,41 +3784,42 @@
     // Calibrated dynamic exposure based on sun elevation / sunset / night
     var nfExp = world.getNightFactor ? world.getNightFactor() : 0;
     var sunsetBoost = (nfExp > 0.12 && nfExp < 0.68) ? Math.sin(((nfExp - 0.12) / 0.56) * Math.PI) * 0.065 : 0;
-    var targetExp = 0.92 + nfExp * 0.22 + sunsetBoost;
+    var targetExp = 1.02 + nfExp * 0.24 + sunsetBoost;
     renderer.toneMappingExposure += (targetExp - renderer.toneMappingExposure) * Math.min(1, dt * 1.4);
 
     // Real-time Adaptive FPS Governor (smooth DPR scaling & auto-bloom fallback on slow frames)
     if (started && !isSoftwareGl) {
       var rawMs = dt * 1000;
       if (rawMs > 4 && rawMs < 150) {
-        emaFrameMs = emaFrameMs * 0.92 + rawMs * 0.08;
+        emaFrameMs = emaFrameMs * 0.90 + rawMs * 0.10;
       }
       governorCooldown -= dt;
       if (governorCooldown <= 0) {
-        var maxDprNow = liteMode ? (isMobile ? 1.0 : 1.15) : (isMobile ? 1.0 : Math.min(window.devicePixelRatio || 1, 1.5));
-        if (emaFrameMs > 26 && !bloomAutoDisabled && composer && !isMobile) {
+        var maxDprNow = isLowMidMobile ? 1.0 : (isMobile ? 1.15 : (liteMode ? 1.05 : Math.min(window.devicePixelRatio || 1, 1.35)));
+        if (emaFrameMs > 20 && !bloomAutoDisabled && composer && !isMobile) {
           bloomAutoDisabled = true;
-          governorCooldown = 2.0;
-        } else if (emaFrameMs > 28 && dynamicDpr > minDynamicDpr + 0.02) {
+          governorCooldown = 1.6;
+        } else if (emaFrameMs > 23 && dynamicDpr > minDynamicDpr + 0.02) {
           dynamicDpr = Math.max(minDynamicDpr, +(dynamicDpr - 0.12).toFixed(2));
           renderer.setPixelRatio(getTargetPixelRatio());
           if (composer) composer.setPixelRatio(renderer.getPixelRatio());
-          governorCooldown = 2.2;
-        } else if (emaFrameMs < 14 && dynamicDpr < maxDprNow - 0.02) {
+          governorCooldown = 1.8;
+        } else if (emaFrameMs < 13 && dynamicDpr < maxDprNow - 0.02) {
           dynamicDpr = Math.min(maxDprNow, +(dynamicDpr + 0.08).toFixed(2));
           renderer.setPixelRatio(getTargetPixelRatio());
           if (composer) composer.setPixelRatio(renderer.getPixelRatio());
           governorCooldown = 3.5;
         } else {
-          governorCooldown = 1.0;
+          governorCooldown = 0.9;
         }
       }
     }
 
-    // Throttle shadow map rendering on mobile to cut shadow-pass GPU cost by 75%
-    if (isMobile && renderer.shadowMap.enabled) {
+    // Throttle shadow map rendering (every 4th frame mobile, every 2nd frame desktop) for huge FPS win!
+    if (renderer.shadowMap.enabled) {
       shadowFrameCounter++;
-      if (shadowFrameCounter % 4 === 0) renderer.shadowMap.needsUpdate = true;
+      var shadowStride = isMobile ? 4 : 2;
+      if (shadowFrameCounter % shadowStride === 0) renderer.shadowMap.needsUpdate = true;
     }
 
     if (composer && !liteMode && !isSoftwareGl && !bloomAutoDisabled) {
@@ -3820,9 +3851,10 @@
           : hijacked && hijacked.model === 'tractor' ? 'km/h · TRATOR'
           : hijacked && hijacked.model === 'trike' ? 'km/h · TRICICLO'
           : hijacked && hijacked.model === "gol_gti" ? "km/h · GOL GTI ♪"
-          : hijacked && hijacked.model === "uno_1994" ? "km/h · UNO 1994 ♪"
+          : hijacked && hijacked.model === "civic_eg6" ? "km/h · CIVIC EG6"
+          : hijacked && hijacked.model === "civic_type_r" ? "km/h · CIVIC TYPE R"
+          : hijacked && hijacked.model === "byd_seagull" ? "km/h · BYD SEAGULL"
           : hijacked && hijacked.model === "carro_de_som" ? "km/h · CARRO DE SOM ♪"
-          : hijacked && hijacked.model === "saveiro" ? "km/h · SAVEIRO ♪"
           : hijacked && hijacked.model === 'police' ? 'km/h · VIATURA'
           : hijacked && hijacked.model === 'uno' ? 'km/h · UNO'
           : 'km/h · CARRO';

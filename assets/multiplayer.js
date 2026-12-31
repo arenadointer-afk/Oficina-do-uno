@@ -1,15 +1,31 @@
 // Real-Time WebSocket Multiplayer — Shared Online World, Carona, PvP Combat & Groups
+// Refactored for low jitter, compact delta batching, zero per-frame allocations & WebView efficiency.
 (function () {
   'use strict';
 
   var DEFAULT_NAME_KEY = 'oficina_uno_mp_name_v1';
   var SERVER_URL_KEY = 'oficina_uno_mp_server_v1';
+  var ROOM_KEY = 'oficina_uno_mp_room_v1';
 
-  function clamp(v, a, b) { return v < a ? a : (v > b ? b : v); }
+  var MAX_CLIENT_BUFFERED_BYTES = 32768;
+  var SEND_ACTIVE_MS = 65;   // ~15 Hz while moving / driving
+  var SEND_IDLE_MS = 880;    // ~1.1 Hz heartbeat when completely stationary
+  var MAX_EXTRAP_SEC = 0.14; // Tight dead-reckoning cap prevents rubber-band snaps
+
   function lerpAngle(a, b, t) {
     var d = ((b - a + Math.PI) % (Math.PI * 2)) - Math.PI;
     if (d < -Math.PI) d += Math.PI * 2;
     return a + d * t;
+  }
+
+  function r2(v) { return Math.round((v || 0) * 100) / 100; }
+  function r3(v) { return Math.round((v || 0) * 1000) / 1000; }
+
+  function sanitizeRoom(raw) {
+    return String(raw || '')
+      .toLowerCase()
+      .replace(/[^a-z0-9_-]/g, '')
+      .slice(0, 24);
   }
 
   function createMultiplayer(scene, tex, callbacks) {
@@ -17,22 +33,92 @@
     var root = new THREE.Group();
     scene.add(root);
 
+    var perf = window.__UNO_PERF || {};
+    var isFast = !!(perf.isMobile || perf.isSoftwareGl ||
+      /Android|iPhone|iPad|iPod/i.test(navigator.userAgent) ||
+      (window.matchMedia && window.matchMedia('(pointer: coarse)').matches));
+    var glbLodDistSq = isFast ? (36 * 36) : (55 * 55);
+    var tagDistSq = isFast ? (48 * 48) : (64 * 64);
+
+    // === Shared Primitive Geometries & Static Materials (zero duplicate GPU buffers) ===
+    var shared = {
+      aoGeo: new THREE.PlaneGeometry(1.05, 1.05),
+      aoMat: new THREE.MeshBasicMaterial({
+        map: tex.contactShadow, transparent: true, opacity: 0.56,
+        depthWrite: false, polygonOffset: true, polygonOffsetFactor: -1,
+      }),
+      chestGeo: new THREE.BoxGeometry(0.38, 0.50, 0.23),
+      teeGeo: new THREE.BoxGeometry(0.22, 0.16, 0.24),
+      headGeo: new THREE.SphereGeometry(0.132, 10, 8),
+      capGeo: new THREE.SphereGeometry(0.138, 10, 6, 0, Math.PI * 2, 0, Math.PI * 0.54),
+      visorGeo: new THREE.BoxGeometry(0.165, 0.022, 0.11),
+      armGeo: new THREE.BoxGeometry(0.105, 0.48, 0.105),
+      legGeo: new THREE.BoxGeometry(0.125, 0.78, 0.135),
+      bootGeo: new THREE.BoxGeometry(0.13, 0.11, 0.20),
+      gunGeo: new THREE.BoxGeometry(0.052, 0.08, 0.30),
+      glbGunGeo: new THREE.BoxGeometry(0.055, 0.085, 0.32),
+      skinMat: new THREE.MeshStandardMaterial({ color: 0xc28e6b, roughness: 0.62 }),
+      bootMat: new THREE.MeshStandardMaterial({ color: 0x1a1816, roughness: 0.55 }),
+      gunMat: new THREE.MeshStandardMaterial({ color: 0x1f242c, roughness: 0.34, metalness: 0.82 }),
+
+      chassisGeo: new THREE.BoxGeometry(1.58, 0.62, 3.45),
+      cabinGeo: new THREE.BoxGeometry(1.42, 0.56, 1.85),
+      glassGeo: new THREE.BoxGeometry(1.45, 0.40, 1.56),
+      hlGeo: new THREE.BoxGeometry(0.32, 0.16, 0.08),
+      tlGeo: new THREE.BoxGeometry(0.30, 0.16, 0.08),
+      tireGeo: new THREE.CylinderGeometry(0.30, 0.30, 0.22, 10),
+      rimGeo: new THREE.CylinderGeometry(0.18, 0.18, 0.24, 8),
+      glassMat: isFast
+        ? new THREE.MeshStandardMaterial({
+            color: 0x1e293b, roughness: 0.12, metalness: 0.42,
+            transparent: true, opacity: 0.62,
+          })
+        : new THREE.MeshPhysicalMaterial({
+            color: 0x1e293b, roughness: 0.06, metalness: 0.45,
+            clearcoat: 1.0, transparent: true, opacity: 0.62,
+          }),
+      wheelMat: new THREE.MeshStandardMaterial({ color: 0x151618, roughness: 0.92, metalness: 0.0 }),
+      rimMat: new THREE.MeshStandardMaterial({ color: 0xcbd5e1, roughness: 0.30, metalness: 0.85 }),
+      hlMat: new THREE.MeshStandardMaterial({ color: 0xfff4d6, emissive: 0xffe4a3, emissiveIntensity: 1.65, roughness: 0.15 }),
+      tlMat: new THREE.MeshStandardMaterial({ color: 0x7f1d1d, emissive: 0xef4444, emissiveIntensity: 1.35, roughness: 0.20 }),
+    };
+
     var ws = null;
     var connected = false;
     var selfId = null;
     var selfName = '';
     var savedName = '';
+    var currentRoom = '';
     try { savedName = localStorage.getItem(DEFAULT_NAME_KEY) || ''; } catch (_e) {}
+    try {
+      var qRoom = new URLSearchParams(window.location.search).get('room');
+      currentRoom = sanitizeRoom(qRoom || localStorage.getItem(ROOM_KEY) || '');
+    } catch (_e) {}
 
     var selfGroupId = null;
     var ridingDriverId = null;
     var ridingSeat = -1;
     var reconnectDelay = 1500;
     var reconnectTimer = 0;
+    var pingTimer = 0;
+    var rttMs = 0;
     var lastSendAt = 0;
     var disposed = false;
 
-    var remotes = {}; // id -> remote object
+    var remotes = {};      // id -> remote object
+    var remoteList = [];   // cached dense array — avoids Object.keys() every frame!
+
+    // Reusable TX state buffer (zero per-tick heap allocations)
+    var _txOutfit = { overall: 0x20354f, shirt: 0x5c646d, cap: 0x7c1c22 };
+    var _txBuf = {
+      type: 'player:update',
+      x: 0, y: 0, z: 0, yaw: 0, speed: 0,
+      crouching: false, airborne: false, weapon: null, dead: false,
+      driving: false, vehicleKind: null, vehicleModel: null, vehicleColor: 0x5E1418,
+      vehX: 0, vehY: 0, vehZ: 0, vehYaw: 0, vehSpeed: 0,
+      outfit: _txOutfit,
+    };
+    var _lastTxHash = '';
 
     // Seat offsets inside driver's car (local coords: -Z is forward)
     var CAR_SEATS = [
@@ -42,19 +128,28 @@
     ];
     var MOTO_SEAT = { lx: 0.0, ly: 0.46, lz: 0.48 };
 
+    function rebuildRemoteList() {
+      remoteList.length = 0;
+      for (var k in remotes) {
+        if (Object.prototype.hasOwnProperty.call(remotes, k)) remoteList.push(remotes[k]);
+      }
+    }
+
     function makeNameTag(name, health, inGroup) {
       var canvas = document.createElement('canvas');
       canvas.width = 256;
       canvas.height = 68;
       var ctx = canvas.getContext('2d');
-      var spr = new THREE.Sprite(new THREE.SpriteMaterial({
-        map: new THREE.CanvasTexture(canvas),
+      var texMap = new THREE.CanvasTexture(canvas);
+      var mat = new THREE.SpriteMaterial({
+        map: texMap,
         transparent: true,
         depthWrite: false,
-      }));
+      });
+      var spr = new THREE.Sprite(mat);
       spr.scale.set(1.75, 0.46, 1);
       spr.position.set(0, 2.22, 0);
-      var tag = { spr: spr, canvas: canvas, ctx: ctx, lastKey: '' };
+      var tag = { spr: spr, mat: mat, tex: texMap, canvas: canvas, ctx: ctx, lastKey: '' };
       updateNameTag(tag, name, health, inGroup);
       return tag;
     }
@@ -70,7 +165,8 @@
       ctx.strokeStyle = inGroup ? '#4ade80' : 'rgba(242, 183, 5, 0.85)';
       ctx.lineWidth = 3;
       ctx.beginPath();
-      ctx.roundRect ? ctx.roundRect(14, 8, 228, 52, 12) : ctx.rect(14, 8, 228, 52);
+      if (ctx.roundRect) ctx.roundRect(14, 8, 228, 52, 12);
+      else ctx.rect(14, 8, 228, 52);
       ctx.fill();
       ctx.stroke();
 
@@ -80,23 +176,16 @@
       ctx.fillStyle = inGroup ? '#bbf7d0' : '#fff7ed';
       ctx.fillText((inGroup ? '★ ' : '') + String(name || 'Piloto').slice(0, 14), 128, 28);
 
-      // Health bar inside nameplate
       ctx.fillStyle = 'rgba(255, 255, 255, 0.22)';
       ctx.fillRect(36, 46, 184, 7);
       ctx.fillStyle = hp > 45 ? '#22c55e' : hp > 20 ? '#f59e0b' : '#ef4444';
       ctx.fillRect(36, 46, Math.round(184 * (hp / 100)), 7);
-      tag.spr.material.map.needsUpdate = true;
+      tag.tex.needsUpdate = true;
     }
 
     function makeRemoteAvatar(outfit) {
       var g = new THREE.Group();
-      var ao = new THREE.Mesh(
-        new THREE.PlaneGeometry(1.05, 1.05),
-        new THREE.MeshBasicMaterial({
-          map: tex.contactShadow, transparent: true, opacity: 0.56,
-          depthWrite: false, polygonOffset: true, polygonOffsetFactor: -1,
-        })
-      );
+      var ao = new THREE.Mesh(shared.aoGeo, shared.aoMat);
       ao.rotation.x = -Math.PI / 2;
       ao.position.y = 0.025;
       g.add(ao);
@@ -109,42 +198,38 @@
       var overallMat = new THREE.MeshStandardMaterial({ color: ov, roughness: 0.82 });
       var shirtMat = new THREE.MeshStandardMaterial({ color: sh, roughness: 0.86 });
       var capMat = new THREE.MeshStandardMaterial({ color: cp, roughness: 0.72 });
-      var skinMat = new THREE.MeshStandardMaterial({ color: 0xc28e6b, roughness: 0.62 });
-      var bootMat = new THREE.MeshStandardMaterial({ color: 0x1a1816, roughness: 0.55 });
-      var gunMat = new THREE.MeshStandardMaterial({ color: 0x1f242c, roughness: 0.34, metalness: 0.82 });
 
-      var chest = new THREE.Mesh(new THREE.BoxGeometry(0.38, 0.50, 0.23), overallMat);
-      chest.position.y = 1.16; chest.castShadow = true; rig.add(chest);
-      var tee = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.16, 0.24), shirtMat);
+      var chest = new THREE.Mesh(shared.chestGeo, overallMat);
+      chest.position.y = 1.16; chest.castShadow = !isFast; rig.add(chest);
+      var tee = new THREE.Mesh(shared.teeGeo, shirtMat);
       tee.position.y = 1.30; rig.add(tee);
-      var head = new THREE.Mesh(new THREE.SphereGeometry(0.132, 10, 8), skinMat);
-      head.position.y = 1.56; head.castShadow = true; rig.add(head);
-      var cap = new THREE.Mesh(new THREE.SphereGeometry(0.138, 10, 6, 0, Math.PI * 2, 0, Math.PI * 0.54), capMat);
+      var head = new THREE.Mesh(shared.headGeo, shared.skinMat);
+      head.position.y = 1.56; head.castShadow = !isFast; rig.add(head);
+      var cap = new THREE.Mesh(shared.capGeo, capMat);
       cap.position.y = 1.58; rig.add(cap);
-      var visor = new THREE.Mesh(new THREE.BoxGeometry(0.165, 0.022, 0.11), capMat);
+      var visor = new THREE.Mesh(shared.visorGeo, capMat);
       visor.position.set(0, 1.58, -0.14); rig.add(visor);
 
       var arms = [], legs = [];
       for (var s = -1; s <= 1; s += 2) {
         var ap = new THREE.Group(); ap.position.set(s * 0.24, 1.36, 0);
-        var am = new THREE.Mesh(new THREE.BoxGeometry(0.105, 0.48, 0.105), shirtMat);
+        var am = new THREE.Mesh(shared.armGeo, shirtMat);
         am.position.y = -0.22; ap.add(am); rig.add(ap); arms.push(ap);
 
         var lp = new THREE.Group(); lp.position.set(s * 0.105, 0.90, 0);
-        var lm = new THREE.Mesh(new THREE.BoxGeometry(0.125, 0.78, 0.135), overallMat);
-        lm.position.y = -0.39; lm.castShadow = true; lp.add(lm);
-        var boot = new THREE.Mesh(new THREE.BoxGeometry(0.13, 0.11, 0.20), bootMat);
+        var lm = new THREE.Mesh(shared.legGeo, overallMat);
+        lm.position.y = -0.39; lm.castShadow = !isFast; lp.add(lm);
+        var boot = new THREE.Mesh(shared.bootGeo, shared.bootMat);
         boot.position.set(0, -0.82, -0.03); lp.add(boot);
         rig.add(lp); legs.push(lp);
       }
 
-      var gun = new THREE.Mesh(new THREE.BoxGeometry(0.052, 0.08, 0.30), gunMat);
+      var gun = new THREE.Mesh(shared.gunGeo, shared.gunMat);
       gun.position.set(0, -0.44, -0.14);
       gun.visible = false;
       arms[1].add(gun);
 
-      // Root-mounted gun aligned with auto-skinned player.glb right hand
-      var glbGun = new THREE.Mesh(new THREE.BoxGeometry(0.055, 0.085, 0.32), gunMat);
+      var glbGun = new THREE.Mesh(shared.glbGunGeo, shared.gunMat);
       glbGun.position.set(0.24, 1.24, -0.38);
       glbGun.visible = false;
       g.add(glbGun);
@@ -154,10 +239,15 @@
         overallMat: overallMat, shirtMat: shirtMat, capMat: capMat,
         glbRig: null,
         pendingOutfit: outfit ? { overall: outfit.overall, shirt: outfit.shirt, cap: outfit.cap } : null,
+        lastOutfitKey: ov + '|' + sh + '|' + cp,
+        useGlbLod: true,
       };
 
       function applyAvatarOutfit(o) {
         if (!o) return;
+        var key = o.overall + '|' + o.shirt + '|' + o.cap;
+        if (av.glbRig && av.lastOutfitKey === key) return;
+        av.lastOutfitKey = key;
         av.pendingOutfit = o;
         if (o.overall != null) av.overallMat.color.setHex(o.overall);
         if (o.shirt != null) av.shirtMat.color.setHex(o.shirt);
@@ -174,12 +264,17 @@
       av.applyOutfit = applyAvatarOutfit;
 
       function attachGlbScene(glbScene) {
-        if (av.glbRig || !window.buildAutoSkinnedGlb || !glbScene) return;
+        if (disposed || av.glbRig || !window.buildAutoSkinnedGlb || !glbScene) return;
         try {
-          av.glbRig = window.buildAutoSkinnedGlb(glbScene);
+          // Skip 36k hidden teeth/eyelash verts, disable remote shadows & share non-outfit mats
+          av.glbRig = window.buildAutoSkinnedGlb(glbScene, {
+            disableShadow: true,
+            shareNonOutfitMats: true,
+          });
           av.g.add(av.glbRig.holder);
           av.rig.visible = false;
           av.gun.visible = false;
+          av.lastOutfitKey = '';
           if (av.pendingOutfit) applyAvatarOutfit(av.pendingOutfit);
         } catch (err) {
           console.warn('[MP] Falha ao clonar player.glb:', err);
@@ -197,73 +292,118 @@
     }
 
     function makeRemoteVehicle() {
-      var _mpPerf = window.__UNO_PERF || {};
-      var _mpFast = !!(_mpPerf.isMobile || _mpPerf.isSoftwareGl ||
-        /Android|iPhone|iPad|iPod/i.test(navigator.userAgent) ||
-        (window.matchMedia && window.matchMedia('(pointer: coarse)').matches));
       var vg = new THREE.Group();
-      var bodyMat = _mpFast
+      var bodyMat = isFast
         ? new THREE.MeshStandardMaterial({
-            color: 0x5E1418,
-            roughness: 0.25,
-            metalness: 0.56,
-            envMapIntensity: 0.95,
+            color: 0x5E1418, roughness: 0.25, metalness: 0.56, envMapIntensity: 0.95,
           })
         : new THREE.MeshPhysicalMaterial({
-            color: 0x5E1418,
-            roughness: 0.22,
-            metalness: 0.60,
-            clearcoat: 1.0,
-            clearcoatRoughness: 0.095,
-            envMapIntensity: 1.32,
+            color: 0x5E1418, roughness: 0.22, metalness: 0.60,
+            clearcoat: 1.0, clearcoatRoughness: 0.095, envMapIntensity: 1.32,
           });
-      var glassMat = _mpFast
-        ? new THREE.MeshStandardMaterial({
-            color: 0x1e293b,
-            roughness: 0.12,
-            metalness: 0.42,
-            transparent: true,
-            opacity: 0.62,
-          })
-        : new THREE.MeshPhysicalMaterial({
-            color: 0x1e293b,
-            roughness: 0.06,
-            metalness: 0.45,
-            clearcoat: 1.0,
-            transparent: true,
-            opacity: 0.62,
-          });
-      var wheelMat = new THREE.MeshStandardMaterial({ color: 0x151618, roughness: 0.92, metalness: 0.0 });
-      var rimMat = new THREE.MeshStandardMaterial({ color: 0xcbd5e1, roughness: 0.30, metalness: 0.85 });
-      var hlMat = new THREE.MeshStandardMaterial({ color: 0xfff4d6, emissive: 0xffe4a3, emissiveIntensity: 1.65, roughness: 0.15 });
-      var tlMat = new THREE.MeshStandardMaterial({ color: 0x7f1d1d, emissive: 0xef4444, emissiveIntensity: 1.35, roughness: 0.20 });
 
-      var chassis = new THREE.Mesh(new THREE.BoxGeometry(1.58, 0.62, 3.45), bodyMat);
-      chassis.position.y = 0.62; chassis.castShadow = true; vg.add(chassis);
-      var cabin = new THREE.Mesh(new THREE.BoxGeometry(1.42, 0.56, 1.85), bodyMat);
-      cabin.position.set(0, 1.18, 0.18); cabin.castShadow = true; vg.add(cabin);
-      var glass = new THREE.Mesh(new THREE.BoxGeometry(1.45, 0.40, 1.56), glassMat);
+      var chassis = new THREE.Mesh(shared.chassisGeo, bodyMat);
+      chassis.position.y = 0.62; chassis.castShadow = !isFast; vg.add(chassis);
+      var cabin = new THREE.Mesh(shared.cabinGeo, bodyMat);
+      cabin.position.set(0, 1.18, 0.18); cabin.castShadow = !isFast; vg.add(cabin);
+      var glass = new THREE.Mesh(shared.glassGeo, shared.glassMat);
       glass.position.set(0, 1.18, 0.16); vg.add(glass);
-      var hlL = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.16, 0.08), hlMat); hlL.position.set(-0.52, 0.66, -1.73); vg.add(hlL);
-      var hlR = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.16, 0.08), hlMat); hlR.position.set(0.52, 0.66, -1.73); vg.add(hlR);
-      var tlL = new THREE.Mesh(new THREE.BoxGeometry(0.30, 0.16, 0.08), tlMat); tlL.position.set(-0.52, 0.66, 1.73); vg.add(tlL);
-      var tlR = new THREE.Mesh(new THREE.BoxGeometry(0.30, 0.16, 0.08), tlMat); tlR.position.set(0.52, 0.66, 1.73); vg.add(tlR);
+      var hlL = new THREE.Mesh(shared.hlGeo, shared.hlMat); hlL.position.set(-0.52, 0.66, -1.73); vg.add(hlL);
+      var hlR = new THREE.Mesh(shared.hlGeo, shared.hlMat); hlR.position.set(0.52, 0.66, -1.73); vg.add(hlR);
+      var tlL = new THREE.Mesh(shared.tlGeo, shared.tlMat); tlL.position.set(-0.52, 0.66, 1.73); vg.add(tlL);
+      var tlR = new THREE.Mesh(shared.tlGeo, shared.tlMat); tlR.position.set(0.52, 0.66, 1.73); vg.add(tlR);
 
       var wheels = [];
-      [[-0.78, 0.30, -1.14], [0.78, 0.30, -1.14], [-0.78, 0.30, 1.14], [0.78, 0.30, 1.14]].forEach(function (p) {
-        var wg = new THREE.Group(); wg.position.set(p[0], p[1], p[2]);
-        var t = new THREE.Mesh(new THREE.CylinderGeometry(0.30, 0.30, 0.22, 12), wheelMat);
+      var wp = [[-0.78, 0.30, -1.14], [0.78, 0.30, -1.14], [-0.78, 0.30, 1.14], [0.78, 0.30, 1.14]];
+      for (var i = 0; i < 4; i++) {
+        var wg = new THREE.Group();
+        wg.position.set(wp[i][0], wp[i][1], wp[i][2]);
+        var t = new THREE.Mesh(shared.tireGeo, shared.wheelMat);
         t.rotation.z = Math.PI / 2; wg.add(t);
-        var rm = new THREE.Mesh(new THREE.CylinderGeometry(0.18, 0.18, 0.24, 8), rimMat);
+        var rm = new THREE.Mesh(shared.rimGeo, shared.rimMat);
         rm.rotation.z = Math.PI / 2; wg.add(rm);
         vg.add(wg); wheels.push(wg);
-      });
+      }
 
       vg.visible = false;
-      return { g: vg, bodyMat: bodyMat, cabin: cabin, glass: glass, wheels: wheels, wheelAng: 0 };
+      return { g: vg, bodyMat: bodyMat, wheels: wheels, wheelAng: 0, lastColor: 0x5E1418 };
     }
 
-    function upsertRemote(data) {
+    function applyCompactDelta(r, delta, serverT) {
+      var nowMs = performance.now();
+      var pktDt;
+      if (serverT && r.lastServerT) {
+        pktDt = Math.max(0.03, Math.min(0.45, (serverT - r.lastServerT) / 1000));
+      } else {
+        pktDt = Math.max(0.03, Math.min(0.45, (nowMs - (r.lastNetAt || nowMs)) / 1000));
+      }
+      var d = r.data;
+      var ema = 0.45; // Smooth velocity filter curbs mobile Wi-Fi jitter spikes
+
+      if (delta.x != null && d.x != null) {
+        var instVx = Math.max(-28, Math.min(28, (delta.x - d.x) / pktDt));
+        r.netVx += (instVx - r.netVx) * ema;
+      }
+      if (delta.z != null && d.z != null) {
+        var instVz = Math.max(-28, Math.min(28, (delta.z - d.z) / pktDt));
+        r.netVz += (instVz - r.netVz) * ema;
+      }
+
+      var isDriving = delta.driving != null ? !!delta.driving : !!d.driving;
+      var tvx = isDriving && delta.vehX != null ? delta.vehX : (delta.x != null ? delta.x : d.vehX);
+      var tvz = isDriving && delta.vehZ != null ? delta.vehZ : (delta.z != null ? delta.z : d.vehZ);
+      if (tvx != null && d.vehX != null) {
+        var instVvX = Math.max(-42, Math.min(42, (tvx - d.vehX) / pktDt));
+        r.netVvX += (instVvX - r.netVvX) * ema;
+      }
+      if (tvz != null && d.vehZ != null) {
+        var instVvZ = Math.max(-42, Math.min(42, (tvz - d.vehZ) / pktDt));
+        r.netVvZ += (instVvZ - r.netVvZ) * ema;
+      }
+
+      r.lastNetAt = nowMs;
+      if (serverT) r.lastServerT = serverT;
+
+      if (delta.x != null) d.x = delta.x;
+      if (delta.y != null) d.y = delta.y;
+      if (delta.z != null) d.z = delta.z;
+      if (delta.yaw != null) d.yaw = delta.yaw;
+      if (delta.speed != null) d.speed = delta.speed;
+      if (delta.crouching != null) d.crouching = !!delta.crouching;
+      if (delta.airborne != null) d.airborne = !!delta.airborne;
+      if (delta.dead != null) d.dead = !!delta.dead;
+      if (delta.driving != null) d.driving = !!delta.driving;
+      // Compact batches omit weapon when null unless meta is included
+      if (delta.weapon !== undefined) d.weapon = delta.weapon || null;
+      else if (delta.type == null) d.weapon = null;
+
+      if (d.driving) {
+        if (delta.vehX != null) d.vehX = delta.vehX;
+        if (delta.vehY != null) d.vehY = delta.vehY;
+        if (delta.vehZ != null) d.vehZ = delta.vehZ;
+        if (delta.vehYaw != null) d.vehYaw = delta.vehYaw;
+        if (delta.vehSpeed != null) d.vehSpeed = delta.vehSpeed;
+        if (delta.vehicleKind !== undefined) d.vehicleKind = delta.vehicleKind;
+        if (delta.vehicleModel !== undefined) d.vehicleModel = delta.vehicleModel;
+        if (delta.vehicleColor != null) d.vehicleColor = delta.vehicleColor;
+      } else {
+        d.vehX = d.x; d.vehY = d.y; d.vehZ = d.z; d.vehYaw = d.yaw; d.vehSpeed = 0;
+        if (delta.vehicleKind !== undefined) d.vehicleKind = delta.vehicleKind;
+        if (delta.vehicleModel !== undefined) d.vehicleModel = delta.vehicleModel;
+        if (delta.vehicleColor != null) d.vehicleColor = delta.vehicleColor;
+      }
+
+      if (delta.outfit) {
+        d.outfit = delta.outfit;
+        r.av.applyOutfit(delta.outfit);
+      }
+      if (d.driving && d.vehicleColor != null && r.rv.lastColor !== d.vehicleColor) {
+        r.rv.lastColor = d.vehicleColor;
+        r.rv.bodyMat.color.setHex(d.vehicleColor);
+      }
+    }
+
+    function upsertRemote(data, serverT, isCompact) {
       if (!data || !data.id || data.id === selfId) return;
       var r = remotes[data.id];
       if (!r) {
@@ -275,59 +415,93 @@
         root.add(rv.g);
         r = {
           id: data.id,
-          data: Object.assign({}, data),
+          data: {
+            id: data.id,
+            name: data.name || 'Piloto',
+            x: data.x || 0, y: data.y || 0, z: data.z || 0, yaw: data.yaw || 0,
+            speed: data.speed || 0,
+            crouching: !!data.crouching,
+            airborne: !!data.airborne,
+            weapon: data.weapon || null,
+            health: data.health != null ? data.health : 100,
+            dead: !!data.dead,
+            driving: !!data.driving,
+            vehicleKind: data.vehicleKind || null,
+            vehicleModel: data.vehicleModel || null,
+            vehicleColor: data.vehicleColor != null ? data.vehicleColor : 0x5E1418,
+            vehX: data.vehX != null ? data.vehX : (data.x || 0),
+            vehY: data.vehY != null ? data.vehY : (data.y || 0),
+            vehZ: data.vehZ != null ? data.vehZ : (data.z || 0),
+            vehYaw: data.vehYaw != null ? data.vehYaw : (data.yaw || 0),
+            vehSpeed: data.vehSpeed || 0,
+            outfit: data.outfit || { overall: 0x20354f, shirt: 0x5c646d, cap: 0x7c1c22 },
+            rideDriverId: data.rideDriverId || null,
+            rideSeat: data.rideSeat != null ? data.rideSeat : -1,
+            groupId: data.groupId || null,
+          },
           av: av,
           rv: rv,
           tag: tag,
           x: data.x || 0, y: data.y || 0, z: data.z || 0, yaw: data.yaw || 0,
-          vx: data.vehX || data.x || 0, vy: data.vehY || data.y || 0, vz: data.vehZ || data.z || 0, vyaw: data.vehYaw || data.yaw || 0,
+          vx: data.vehX != null ? data.vehX : (data.x || 0),
+          vy: data.vehY != null ? data.vehY : (data.y || 0),
+          vz: data.vehZ != null ? data.vehZ : (data.z || 0),
+          vyaw: data.vehYaw != null ? data.vehYaw : (data.yaw || 0),
           phase: 0,
           actionT: 0,
           actionKind: null,
           fallAngle: 0,
+          poseMode: '',
           netVx: 0, netVz: 0, netVvX: 0, netVvZ: 0,
           lastNetAt: performance.now(),
-          _shOn: true, _shMeshes: null,
+          lastServerT: serverT || 0,
+          _shOn: true,
+          _shMeshes: null,
         };
+        if (r.data.driving && r.data.vehicleColor != null) {
+          rv.lastColor = r.data.vehicleColor;
+          rv.bodyMat.color.setHex(r.data.vehicleColor);
+        }
         remotes[data.id] = r;
+        rebuildRemoteList();
+      } else if (isCompact) {
+        applyCompactDelta(r, data, serverT);
       } else {
-        var nowMs = performance.now();
-        var pktDt = Math.max(0.03, Math.min(0.45, (nowMs - (r.lastNetAt || nowMs)) / 1000));
-        if (data.x != null && r.data.x != null) {
-          r.netVx = Math.max(-28, Math.min(28, (data.x - r.data.x) / pktDt));
-        }
-        if (data.z != null && r.data.z != null) {
-          r.netVz = Math.max(-28, Math.min(28, (data.z - r.data.z) / pktDt));
-        }
-        var tvx = data.vehX != null ? data.vehX : data.x;
-        var tvz = data.vehZ != null ? data.vehZ : data.z;
-        var pvx = r.data.vehX != null ? r.data.vehX : r.data.x;
-        var pvz = r.data.vehZ != null ? r.data.vehZ : r.data.z;
-        if (tvx != null && pvx != null) {
-          r.netVvX = Math.max(-42, Math.min(42, (tvx - pvx) / pktDt));
-        }
-        if (tvz != null && pvz != null) {
-          r.netVvZ = Math.max(-42, Math.min(42, (tvz - pvz) / pktDt));
-        }
-        r.lastNetAt = nowMs;
-        Object.assign(r.data, data);
-        if (data.outfit) {
-          r.av.applyOutfit(data.outfit);
-        }
+        // Full state payload (player:state / player:joined fallback)
+        applyCompactDelta(r, data, serverT);
+        if (data.name) r.data.name = data.name;
+        if (data.health != null) r.data.health = data.health;
+        if (data.rideDriverId !== undefined) r.data.rideDriverId = data.rideDriverId;
+        if (data.rideSeat !== undefined) r.data.rideSeat = data.rideSeat;
+        if (data.groupId !== undefined) r.data.groupId = data.groupId;
+        var inGrp = !!(selfGroupId && r.data.groupId === selfGroupId);
+        updateNameTag(r.tag, r.data.name, r.data.health, inGrp);
       }
-      var inGrp = !!(selfGroupId && r.data.groupId === selfGroupId);
-      updateNameTag(r.tag, r.data.name, r.data.health, inGrp);
-      if (r.data.driving && r.data.vehicleColor != null) {
-        r.rv.bodyMat.color.setHex(r.data.vehicleColor);
+    }
+
+    function disposeRemote(r) {
+      root.remove(r.av.g);
+      root.remove(r.rv.g);
+      if (r.tag) {
+        if (r.tag.tex) r.tag.tex.dispose();
+        if (r.tag.mat) r.tag.mat.dispose();
       }
+      if (r.av.overallMat) r.av.overallMat.dispose();
+      if (r.av.shirtMat) r.av.shirtMat.dispose();
+      if (r.av.capMat) r.av.capMat.dispose();
+      if (r.av.glbRig && r.av.glbRig.outfitMats) {
+        if (r.av.glbRig.outfitMats.top && r.av.glbRig.outfitMats.top.dispose) r.av.glbRig.outfitMats.top.dispose();
+        if (r.av.glbRig.outfitMats.bottom && r.av.glbRig.outfitMats.bottom.dispose) r.av.glbRig.outfitMats.bottom.dispose();
+      }
+      if (r.rv.bodyMat) r.rv.bodyMat.dispose();
     }
 
     function removeRemote(id) {
       var r = remotes[id];
       if (!r) return;
-      root.remove(r.av.g);
-      root.remove(r.rv.g);
+      disposeRemote(r);
       delete remotes[id];
+      rebuildRemoteList();
       if (ridingDriverId === id) {
         ridingDriverId = null;
         ridingSeat = -1;
@@ -336,29 +510,55 @@
     }
 
     function clearAllRemotes() {
-      var ids = Object.keys(remotes);
-      for (var i = 0; i < ids.length; i++) removeRemote(ids[i]);
+      for (var i = 0; i < remoteList.length; i++) {
+        disposeRemote(remoteList[i]);
+      }
+      remotes = {};
+      remoteList.length = 0;
     }
 
     function getWsUrl() {
       var custom = '';
       try { custom = localStorage.getItem(SERVER_URL_KEY) || ''; } catch (_e) {}
+      var base;
       if (custom) {
-        if (/^wss?:\/\//i.test(custom)) return custom;
-        return custom.replace(/^http/i, 'ws').replace(/\/+$/, '') + '/ws';
+        base = /^wss?:\/\//i.test(custom)
+          ? custom
+          : custom.replace(/^http/i, 'ws').replace(/\/+$/, '') + '/ws';
+      } else {
+        var proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
+        base = proto + '//' + window.location.host + '/ws';
       }
-      var proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
-      return proto + '//' + window.location.host + '/ws';
+      if (currentRoom) {
+        base += (base.indexOf('?') >= 0 ? '&' : '?') + 'room=' + encodeURIComponent(currentRoom);
+      }
+      return base;
     }
 
-    function send(payload) {
+    function send(payload, checkBackpressure) {
       if (!ws || ws.readyState !== 1) return false;
+      if (checkBackpressure && ws.bufferedAmount > MAX_CLIENT_BUFFERED_BYTES) return false;
       try {
         ws.send(JSON.stringify(payload));
         return true;
       } catch (_e) {
         return false;
       }
+    }
+
+    function stopPingLoop() {
+      if (pingTimer) {
+        clearInterval(pingTimer);
+        pingTimer = 0;
+      }
+    }
+
+    function startPingLoop() {
+      stopPingLoop();
+      pingTimer = setInterval(function () {
+        if (!connected || document.hidden) return;
+        send({ type: 'net:ping', c: Math.round(performance.now()) }, true);
+      }, 10000);
     }
 
     function connect() {
@@ -378,6 +578,8 @@
       ws.onopen = function () {
         connected = true;
         reconnectDelay = 1500;
+        _lastTxHash = '';
+        startPingLoop();
         if (cb.onStatusChange) cb.onStatusChange(getStatus());
       };
 
@@ -386,20 +588,37 @@
         try { msg = JSON.parse(ev.data); } catch (_e) { return; }
         if (!msg || !msg.type) return;
 
+        if (msg.type === 'net:pong') {
+          var sample = Math.max(0, Math.round(performance.now() - (msg.c || 0)));
+          if (sample < 5000) rttMs = rttMs ? Math.round(rttMs * 0.7 + sample * 0.3) : sample;
+          return;
+        }
+
+        if (msg.type === 'player:batch') {
+          var arr = msg.players;
+          if (!arr) return;
+          var st = msg.t || 0;
+          for (var bi = 0; bi < arr.length; bi++) {
+            upsertRemote(arr[bi], st, true);
+          }
+          return;
+        }
+
         if (msg.type === 'welcome') {
           selfId = msg.id;
           selfName = savedName || msg.name || 'Piloto';
+          if (msg.room) currentRoom = msg.room;
           if (savedName) send({ type: 'player:rename', name: savedName });
           clearAllRemotes();
           var list = msg.players || [];
-          for (var i = 0; i < list.length; i++) upsertRemote(list[i]);
+          for (var i = 0; i < list.length; i++) upsertRemote(list[i], msg.t || 0, false);
           if (cb.onStatusChange) cb.onStatusChange(getStatus());
           if (cb.onPlayersChange) cb.onPlayersChange();
           return;
         }
 
         if (msg.type === 'player:joined') {
-          upsertRemote(msg.player);
+          upsertRemote(msg.player, 0, false);
           if (cb.onNotify && msg.player && msg.player.name) cb.onNotify(msg.player.name + ' entrou no mundo online!');
           if (cb.onStatusChange) cb.onStatusChange(getStatus());
           if (cb.onPlayersChange) cb.onPlayersChange();
@@ -416,7 +635,7 @@
         }
 
         if (msg.type === 'player:state') {
-          upsertRemote(msg.player);
+          upsertRemote(msg.player, msg.t || 0, false);
           return;
         }
 
@@ -424,18 +643,20 @@
           if (msg.id === selfId) {
             selfName = msg.name;
           } else if (remotes[msg.id]) {
-            remotes[msg.id].data.name = msg.name;
-            updateNameTag(remotes[msg.id].tag, msg.name, remotes[msg.id].data.health, !!(selfGroupId && remotes[msg.id].data.groupId === selfGroupId));
+            var rn = remotes[msg.id];
+            rn.data.name = msg.name;
+            updateNameTag(rn.tag, msg.name, rn.data.health, !!(selfGroupId && rn.data.groupId === selfGroupId));
           }
           if (cb.onPlayersChange) cb.onPlayersChange();
           return;
         }
 
         if (msg.type === 'player:health') {
-          if (remotes[msg.id]) {
-            remotes[msg.id].data.health = msg.health;
-            remotes[msg.id].data.dead = !!msg.dead;
-            updateNameTag(remotes[msg.id].tag, remotes[msg.id].data.name, msg.health, !!(selfGroupId && remotes[msg.id].data.groupId === selfGroupId));
+          var rh = remotes[msg.id];
+          if (rh) {
+            rh.data.health = msg.health;
+            rh.data.dead = !!msg.dead;
+            updateNameTag(rh.tag, rh.data.name, msg.health, !!(selfGroupId && rh.data.groupId === selfGroupId));
           }
           return;
         }
@@ -456,14 +677,14 @@
         if (msg.type === 'player:group:state') {
           if (msg.id === selfId) {
             selfGroupId = msg.groupId || null;
-            // Refresh all nameplate borders
-            Object.keys(remotes).forEach(function (rid) {
-              var rm = remotes[rid];
+            for (var gi = 0; gi < remoteList.length; gi++) {
+              var rm = remoteList[gi];
               updateNameTag(rm.tag, rm.data.name, rm.data.health, !!(selfGroupId && rm.data.groupId === selfGroupId));
-            });
+            }
           } else if (remotes[msg.id]) {
-            remotes[msg.id].data.groupId = msg.groupId || null;
-            updateNameTag(remotes[msg.id].tag, remotes[msg.id].data.name, remotes[msg.id].data.health, !!(selfGroupId && remotes[msg.id].data.groupId === selfGroupId));
+            var rg = remotes[msg.id];
+            rg.data.groupId = msg.groupId || null;
+            updateNameTag(rg.tag, rg.data.name, rg.data.health, !!(selfGroupId && rg.data.groupId === selfGroupId));
           }
           if (cb.onPlayersChange) cb.onPlayersChange();
           return;
@@ -487,10 +708,11 @@
           if (msg.targetId === selfId) {
             if (cb.onLocalDamaged) cb.onLocalDamaged(msg);
           } else if (remotes[msg.targetId]) {
-            remotes[msg.targetId].data.health = msg.health;
-            remotes[msg.targetId].data.dead = !!msg.dead;
-            updateNameTag(remotes[msg.targetId].tag, remotes[msg.targetId].data.name, msg.health, !!(selfGroupId && remotes[msg.targetId].data.groupId === selfGroupId));
-            if (cb.onRemoteHitFx) cb.onRemoteHitFx(remotes[msg.targetId], msg);
+            var rt = remotes[msg.targetId];
+            rt.data.health = msg.health;
+            rt.data.dead = !!msg.dead;
+            updateNameTag(rt.tag, rt.data.name, msg.health, !!(selfGroupId && rt.data.groupId === selfGroupId));
+            if (cb.onRemoteHitFx) cb.onRemoteHitFx(rt, msg);
           }
           return;
         }
@@ -507,6 +729,7 @@
 
       ws.onclose = function () {
         connected = false;
+        stopPingLoop();
         ws = null;
         if (ridingDriverId) {
           ridingDriverId = null;
@@ -531,38 +754,114 @@
       }, reconnectDelay);
     }
 
+    function onVisibilityChange() {
+      if (!document.hidden && !connected && !disposed) {
+        reconnectDelay = 1200;
+        connect();
+      }
+    }
+    document.addEventListener('visibilitychange', onVisibilityChange);
+
     function sendState(stateObj, force) {
-      if (!connected) return;
+      if (!connected || !stateObj) return;
+      if (!force && document.hidden) return;
       var now = performance.now();
-      if (!force && now - lastSendAt < 65) return; // ~15Hz smooth sync
-      lastSendAt = now;
-      send(Object.assign({ type: 'player:update' }, stateObj));
+      var minDt = force ? 0 : SEND_ACTIVE_MS;
+      if (!force && now - lastSendAt < minDt) return;
+
+      var x = r2(stateObj.x);
+      var y = r2(stateObj.y);
+      var z = r2(stateObj.z);
+      var yaw = r3(stateObj.yaw);
+      var speed = r2(stateObj.speed);
+      var driving = !!stateObj.driving;
+      var vx = driving ? r2(stateObj.vehX) : x;
+      var vy = driving ? r2(stateObj.vehY) : y;
+      var vz = driving ? r2(stateObj.vehZ) : z;
+      var vyaw = driving ? r3(stateObj.vehYaw) : yaw;
+      var vspeed = driving ? r2(stateObj.vehSpeed) : 0;
+      var o = stateObj.outfit || _txOutfit;
+      var hash = x + ',' + y + ',' + z + ',' + yaw + ',' + (stateObj.crouching ? 1 : 0) + ',' +
+        (stateObj.airborne ? 1 : 0) + ',' + (stateObj.weapon || '') + ',' + (stateObj.dead ? 1 : 0) + ',' +
+        (driving ? 1 : 0) + ',' + (driving ? (vx + ',' + vy + ',' + vz + ',' + vyaw + ',' + (stateObj.vehicleModel || '') + ',' + (stateObj.vehicleColor || 0)) : '') +
+        ',' + o.overall + ',' + o.shirt + ',' + o.cap;
+
+      if (!force && hash === _lastTxHash && (now - lastSendAt < SEND_IDLE_MS)) return;
+
+      _txBuf.x = x; _txBuf.y = y; _txBuf.z = z; _txBuf.yaw = yaw; _txBuf.speed = speed;
+      _txBuf.crouching = !!stateObj.crouching;
+      _txBuf.airborne = !!stateObj.airborne;
+      _txBuf.weapon = stateObj.weapon || null;
+      _txBuf.dead = !!stateObj.dead;
+      _txBuf.driving = driving;
+      _txBuf.vehicleKind = driving ? (stateObj.vehicleKind || null) : null;
+      _txBuf.vehicleModel = driving ? (stateObj.vehicleModel || null) : null;
+      _txBuf.vehicleColor = stateObj.vehicleColor != null ? stateObj.vehicleColor : 0x5E1418;
+      _txBuf.vehX = vx; _txBuf.vehY = vy; _txBuf.vehZ = vz; _txBuf.vehYaw = vyaw; _txBuf.vehSpeed = vspeed;
+      _txOutfit.overall = o.overall != null ? o.overall : _txOutfit.overall;
+      _txOutfit.shirt = o.shirt != null ? o.shirt : _txOutfit.shirt;
+      _txOutfit.cap = o.cap != null ? o.cap : _txOutfit.cap;
+
+      if (send(_txBuf, !force)) {
+        lastSendAt = now;
+        _lastTxHash = hash;
+      }
+    }
+
+    function applySeatedPose(av, isDriving) {
+      if (av.glbRig) {
+        var b = av.glbRig.bones;
+        av.glbRig.holder.rotation.x = 0;
+        av.glbRig.holder.position.y = 0;
+        b.hips.position.y = 0.62;
+        b.spine.rotation.x = -0.06; b.spine.rotation.y = 0; b.spine.rotation.z = 0;
+        b.head.rotation.x = 0.04;
+        b.lThigh.rotation.x = -1.28; b.rThigh.rotation.x = -1.28;
+        b.lShin.rotation.x = 1.38; b.rShin.rotation.x = 1.38;
+        if (isDriving) {
+          b.lArm.rotation.x = -0.95; b.rArm.rotation.x = -0.95;
+          b.lArm.rotation.z = -1.08; b.rArm.rotation.z = 1.08;
+          b.lFore.rotation.y = -0.45; b.rFore.rotation.y = 0.45;
+        } else {
+          b.lArm.rotation.x = -0.62; b.rArm.rotation.x = -0.62;
+          b.lArm.rotation.z = -1.18; b.rArm.rotation.z = 1.18;
+          b.lFore.rotation.y = -0.65; b.rFore.rotation.y = 0.65;
+        }
+      } else {
+        av.legs[0].rotation.x = 1.1; av.legs[1].rotation.x = 1.1;
+        av.arms[0].rotation.x = isDriving ? 0.8 : 0.6;
+        av.arms[1].rotation.x = isDriving ? 0.8 : 0.6;
+      }
     }
 
     function update(dt, localDriverCar) {
-      var ids = Object.keys(remotes);
+      var n = remoteList.length;
+      if (n === 0) return;
+
       var nowMs = performance.now();
-      var k = 1 - Math.exp(-12.5 * Math.min(dt, 0.1));
+      var clampedDt = dt < 0.1 ? dt : 0.1;
+      var k = 1 - Math.exp(-11.5 * clampedDt);
       var refX = localDriverCar ? localDriverCar.x : (window.__camRefX || 0);
       var refZ = localDriverCar ? localDriverCar.z : (window.__camRefZ || 0);
-      var shDistSq = 36 * 36;
-      for (var i = 0; i < ids.length; i++) {
-        var r = remotes[ids[i]];
+
+      for (var i = 0; i < n; i++) {
+        var r = remoteList[i];
         var d = r.data;
         if (r.actionT > 0) r.actionT = Math.max(0, r.actionT - dt);
 
-        // Distance-based shadow LOD culling for remote vehicles/players (skipped when fast/no-shadows)
-        if (!(window.__UNO_PERF && (window.__UNO_PERF.isMobile || window.__UNO_PERF.isSoftwareGl))) {
-          var rdxRef = r.x - refX, rdzRef = r.z - refZ;
-          var shOn = (rdxRef * rdxRef + rdzRef * rdzRef) < shDistSq;
-          if (r._shOn !== shOn) {
-            r._shOn = shOn;
-            if (!r._shMeshes) {
-              r._shMeshes = [];
-              r.av.g.traverse(function (ch) { if (ch.isMesh && ch.castShadow) r._shMeshes.push(ch); });
-              r.rv.g.traverse(function (ch) { if (ch.isMesh && ch.castShadow) r._shMeshes.push(ch); });
-            }
-            for (var sm = 0; sm < r._shMeshes.length; sm++) r._shMeshes[sm].castShadow = shOn;
+        var rdxRef = (d.driving ? r.vx : r.x) - refX;
+        var rdzRef = (d.driving ? r.vz : r.z) - refZ;
+        var distSq = rdxRef * rdxRef + rdzRef * rdzRef;
+
+        // Distance LOD: hide distant nameplates & swap heavy player.glb to low-poly fallback
+        r.tag.spr.visible = distSq < tagDistSq;
+        if (r.av.glbRig) {
+          var wantGlb = distSq < glbLodDistSq;
+          if (r.av.useGlbLod !== wantGlb) {
+            r.av.useGlbLod = wantGlb;
+            r.av.glbRig.holder.visible = wantGlb;
+            r.av.rig.visible = !wantGlb;
+            r.poseMode = '';
           }
         }
 
@@ -584,41 +883,34 @@
           if (foundHost) {
             var so = hostIsMoto ? MOTO_SEAT : (CAR_SEATS[seat] || CAR_SEATS[0]);
             var cY = Math.cos(hostYaw), sY = Math.sin(hostYaw);
-            var sx = hostX + so.lx * cY + so.lz * sY;
-            var sz = hostZ - so.lx * sY + so.lz * cY;
-            r.x = sx; r.y = hostY + so.ly; r.z = sz; r.yaw = hostYaw;
+            r.x = hostX + so.lx * cY + so.lz * sY;
+            r.y = hostY + so.ly;
+            r.z = hostZ - so.lx * sY + so.lz * cY;
+            r.yaw = hostYaw;
             r.rv.g.visible = false;
             r.av.g.visible = true;
             r.av.ao.visible = false;
             r.av.g.position.set(r.x, r.y, r.z);
             r.av.g.rotation.y = r.yaw;
             r.av.glbGun.visible = false;
-            if (r.av.glbRig) {
-              var pb = r.av.glbRig.bones;
-              r.av.glbRig.holder.rotation.x = 0;
-              r.av.glbRig.holder.position.y = 0;
-              pb.hips.position.y = 0.62;
-              pb.spine.rotation.x = -0.06; pb.spine.rotation.y = 0; pb.spine.rotation.z = 0;
-              pb.head.rotation.x = 0.04;
-              pb.lThigh.rotation.x = -1.28; pb.rThigh.rotation.x = -1.28;
-              pb.lShin.rotation.x = 1.38; pb.rShin.rotation.x = 1.38;
-              pb.lArm.rotation.x = -0.62; pb.rArm.rotation.x = -0.62;
-              pb.lArm.rotation.z = -1.18; pb.rArm.rotation.z = 1.18;
-              pb.lFore.rotation.y = -0.65; pb.rFore.rotation.y = 0.65;
-            } else {
-              r.av.legs[0].rotation.x = 1.1; r.av.legs[1].rotation.x = 1.1;
-              r.av.arms[0].rotation.x = 0.6; r.av.arms[1].rotation.x = 0.6;
+            r.av.gun.visible = false;
+            if (r.poseMode !== 'seat') {
+              r.poseMode = 'seat';
+              applySeatedPose(r.av, false);
             }
             continue;
           }
         }
 
-        // Smooth exponential interpolation + capped velocity dead-reckoning (zero teleport stutter!)
-        var lead = Math.min(0.16, Math.max(0, (nowMs - (r.lastNetAt || nowMs)) / 1000));
-        var tx = d.x + (r.netVx || 0) * lead;
-        var tz = d.z + (r.netVz || 0) * lead;
+        // Smooth jitter-resistant interpolation + damped dead-reckoning
+        var ageSec = Math.max(0, (nowMs - (r.lastNetAt || nowMs)) / 1000);
+        var lead = ageSec < MAX_EXTRAP_SEC ? ageSec : MAX_EXTRAP_SEC;
+        var staleFade = ageSec > MAX_EXTRAP_SEC ? Math.max(0, 1 - (ageSec - MAX_EXTRAP_SEC) * 3.2) : 1;
+
+        var tx = d.x + (r.netVx || 0) * lead * staleFade;
+        var tz = d.z + (r.netVz || 0) * lead * staleFade;
         var jumpDistSq = (tx - r.x) * (tx - r.x) + (tz - r.z) * (tz - r.z);
-        if (jumpDistSq > 28 * 28) {
+        if (jumpDistSq > 784) {
           r.x = d.x; r.y = d.y; r.z = d.z; r.yaw = d.yaw || 0;
         } else {
           r.x += (tx - r.x) * k;
@@ -630,10 +922,10 @@
         var rawVx = d.vehX != null ? d.vehX : d.x;
         var rawVy = d.vehY != null ? d.vehY : d.y;
         var rawVz = d.vehZ != null ? d.vehZ : d.z;
-        var tvxP = rawVx + (r.netVvX || 0) * lead;
-        var tvzP = rawVz + (r.netVvZ || 0) * lead;
+        var tvxP = rawVx + (r.netVvX || 0) * lead * staleFade;
+        var tvzP = rawVz + (r.netVvZ || 0) * lead * staleFade;
         var vJumpSq = (tvxP - r.vx) * (tvxP - r.vx) + (tvzP - r.vz) * (tvzP - r.vz);
-        if (vJumpSq > 28 * 28) {
+        if (vJumpSq > 784) {
           r.vx = rawVx; r.vy = rawVy; r.vz = rawVz; r.vyaw = d.vehYaw != null ? d.vehYaw : (d.yaw || 0);
         } else {
           r.vx += (tvxP - r.vx) * k;
@@ -646,12 +938,12 @@
           var isBike = d.vehicleKind === 'bike';
           var isMoto = d.vehicleKind === 'moto';
           r.rv.g.visible = !isBike && !isMoto;
-          r.rv.g.position.set(r.vx, r.vy, r.vz);
-          r.rv.g.rotation.y = r.vyaw;
-          r.rv.wheelAng -= ((d.vehSpeed || 0) / 0.30) * dt;
-          for (var w = 0; w < r.rv.wheels.length; w++) r.rv.wheels[w].rotation.x = r.rv.wheelAng;
-
-          // Keep avatar name tag visible right above the car roof!
+          if (r.rv.g.visible) {
+            r.rv.g.position.set(r.vx, r.vy, r.vz);
+            r.rv.g.rotation.y = r.vyaw;
+            r.rv.wheelAng -= ((d.vehSpeed || 0) / 0.30) * dt;
+            for (var w = 0; w < 4; w++) r.rv.wheels[w].rotation.x = r.rv.wheelAng;
+          }
           r.av.g.visible = true;
           r.av.ao.visible = false;
           r.av.rig.rotation.x = 0;
@@ -659,21 +951,9 @@
           r.av.g.rotation.y = r.vyaw;
           r.av.gun.visible = false;
           r.av.glbGun.visible = false;
-          if (r.av.glbRig) {
-            var db = r.av.glbRig.bones;
-            r.av.glbRig.holder.rotation.x = 0;
-            r.av.glbRig.holder.position.y = 0;
-            db.hips.position.y = 0.62;
-            db.spine.rotation.x = -0.06; db.spine.rotation.y = 0; db.spine.rotation.z = 0;
-            db.head.rotation.x = 0.04;
-            db.lThigh.rotation.x = -1.28; db.rThigh.rotation.x = -1.28;
-            db.lShin.rotation.x = 1.38; db.rShin.rotation.x = 1.38;
-            db.lArm.rotation.x = -0.95; db.rArm.rotation.x = -0.95;
-            db.lArm.rotation.z = -1.08; db.rArm.rotation.z = 1.08;
-            db.lFore.rotation.y = -0.45; db.rFore.rotation.y = 0.45;
-          } else {
-            r.av.legs[0].rotation.x = 1.1; r.av.legs[1].rotation.x = 1.1;
-            r.av.arms[0].rotation.x = 0.8; r.av.arms[1].rotation.x = 0.8;
+          if (r.poseMode !== 'drive') {
+            r.poseMode = 'drive';
+            applySeatedPose(r.av, true);
           }
         } else {
           r.rv.g.visible = false;
@@ -683,10 +963,11 @@
           r.av.g.rotation.y = r.yaw;
 
           if (d.dead) {
+            r.poseMode = 'dead';
             r.fallAngle += (1.52 - r.fallAngle) * Math.min(1, dt * 10);
             r.av.gun.visible = false;
             r.av.glbGun.visible = false;
-            if (r.av.glbRig) {
+            if (r.av.glbRig && r.av.useGlbLod) {
               r.av.glbRig.holder.rotation.x = r.fallAngle;
               r.av.glbRig.holder.position.y = r.fallAngle * 0.14;
             } else {
@@ -695,6 +976,8 @@
             }
             continue;
           }
+
+          r.poseMode = 'foot';
           r.fallAngle *= Math.exp(-8 * dt);
           var sp = Math.abs(d.speed || 0);
           var cAmt = d.crouching ? 1 : 0;
@@ -703,7 +986,7 @@
           else r.phase += dt * 1.8;
           var s = Math.sin(r.phase);
 
-          if (r.av.glbRig) {
+          if (r.av.glbRig && r.av.useGlbLod) {
             var b = r.av.glbRig.bones;
             var bk = Math.min(1, dt * 13);
             r.av.glbRig.holder.rotation.x = r.fallAngle;
@@ -809,9 +1092,8 @@
 
     function getNearestRemoteCar(x, z, maxDist) {
       var best = null, bestD = maxDist || 4.8;
-      var ids = Object.keys(remotes);
-      for (var i = 0; i < ids.length; i++) {
-        var r = remotes[ids[i]];
+      for (var i = 0; i < remoteList.length; i++) {
+        var r = remoteList[i];
         if (!r.data.driving || r.data.dead || r.data.vehicleKind === 'bike') continue;
         var d = Math.hypot(r.vx - x, r.vz - z);
         if (d < bestD) { bestD = d; best = r; }
@@ -821,9 +1103,8 @@
 
     function getNearestPlayer(x, z, maxDist) {
       var best = null, bestD = maxDist || 2.6;
-      var ids = Object.keys(remotes);
-      for (var i = 0; i < ids.length; i++) {
-        var r = remotes[ids[i]];
+      for (var i = 0; i < remoteList.length; i++) {
+        var r = remoteList[i];
         if (r.data.dead || r.data.rideDriverId) continue;
         var d = Math.hypot(r.x - x, r.z - z);
         if (d < bestD) { bestD = d; best = r; }
@@ -836,9 +1117,8 @@
       var rx = dirX / len, rz = dirZ / len;
       var bestT = maxRange || 34;
       var bestR = null;
-      var ids = Object.keys(remotes);
-      for (var i = 0; i < ids.length; i++) {
-        var r = remotes[ids[i]];
+      for (var i = 0; i < remoteList.length; i++) {
+        var r = remoteList[i];
         if (r.data.dead) continue;
         var tx = r.data.driving ? r.vx : r.x;
         var tz = r.data.driving ? r.vz : r.z;
@@ -854,22 +1134,51 @@
     }
 
     function getPlayers() {
-      var out = [];
-      var ids = Object.keys(remotes);
-      for (var i = 0; i < ids.length; i++) out.push(remotes[ids[i]]);
-      return out;
+      return remoteList;
     }
 
     function getStatus() {
       return {
         connected: connected,
-        onlineCount: connected ? (1 + Object.keys(remotes).length) : 1,
+        onlineCount: connected ? (1 + remoteList.length) : 1,
         selfId: selfId,
         selfName: selfName || savedName || 'Você',
+        room: currentRoom || 'mundo-principal',
+        rttMs: rttMs,
         ridingDriverId: ridingDriverId,
         ridingSeat: ridingSeat,
         groupId: selfGroupId,
       };
+    }
+
+    function setRoom(roomName) {
+      var clean = sanitizeRoom(roomName);
+      if (clean === currentRoom) return;
+      currentRoom = clean;
+      try {
+        if (clean) localStorage.setItem(ROOM_KEY, clean);
+        else localStorage.removeItem(ROOM_KEY);
+      } catch (_e) {}
+      if (ws) {
+        try { ws.close(); } catch (_e) {}
+        ws = null;
+      }
+      connected = false;
+      clearAllRemotes();
+      connect();
+    }
+
+    function dispose() {
+      disposed = true;
+      stopPingLoop();
+      if (reconnectTimer) { clearTimeout(reconnectTimer); reconnectTimer = 0; }
+      document.removeEventListener('visibilitychange', onVisibilityChange);
+      if (ws) {
+        try { ws.close(); } catch (_e) {}
+        ws = null;
+      }
+      clearAllRemotes();
+      scene.remove(root);
     }
 
     // Start connecting immediately on load
@@ -877,6 +1186,8 @@
 
     return {
       connect: connect,
+      dispose: dispose,
+      setRoom: setRoom,
       update: update,
       sendState: sendState,
       getStatus: getStatus,
@@ -892,7 +1203,12 @@
       sendPunch: function (targetId) { return send({ type: 'player:punch', targetId: targetId }); },
       sendPush: function (targetId) { return send({ type: 'player:push', targetId: targetId }); },
       sendShoot: function (weapon, x0, y0, z0, x1, y1, z1, targetId) {
-        return send({ type: 'player:shoot', weapon: weapon, x0: x0, y0: y0, z0: z0, x1: x1, y1: y1, z1: z1, targetId: targetId || null });
+        return send({
+          type: 'player:shoot', weapon: weapon,
+          x0: r2(x0), y0: r2(y0), z0: r2(z0),
+          x1: r2(x1), y1: r2(y1), z1: r2(z1),
+          targetId: targetId || null,
+        });
       },
       sendChat: function (text) { return send({ type: 'player:chat', text: text }); },
       sendRespawn: function () { return send({ type: 'player:respawn' }); },
