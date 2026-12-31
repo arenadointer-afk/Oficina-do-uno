@@ -911,7 +911,7 @@
     window.ShaderPass = ShaderPass;
     window.OutputPass = OutputPass;
 
-    const BUILD_TAG = 'v=37';
+    const BUILD_TAG = 'v=39';
     const scripts = [
       'textures.js',
       'audio.js',
@@ -954,7 +954,7 @@
 
     // Register Service Worker + in-app Android/iOS install prompt
     if ('serviceWorker' in navigator) {
-      navigator.serviceWorker.register('/sw.js?v=37').then((reg) => {
+      navigator.serviceWorker.register('/sw.js?v=39').then((reg) => {
         if (reg && reg.update) reg.update();
       }).catch((e) => {
         console.warn('[PWA] Falha ao registrar service worker:', e);

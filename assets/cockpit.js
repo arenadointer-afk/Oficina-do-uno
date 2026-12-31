@@ -5,7 +5,7 @@
   function clamp(v, a, b) { return v < a ? a : (v > b ? b : v); }
   function lerp(a, b, t) { return a + (b - a) * t; }
 
-  function createCockpit(scene) {
+  function createCockpit(scene, tex) {
     var root = new THREE.Group();
     root.visible = false;
     scene.add(root);
@@ -16,25 +16,111 @@
     var _vHandTarget = new THREE.Vector3();
     var _vTmp = new THREE.Vector3();
 
+    var _ckPerf = window.__UNO_PERF || {};
+    var _ckFast = !!(_ckPerf.isMobile || _ckPerf.isSoftwareGl);
+    var pNorm = (!_ckFast && tex && tex.plastic) ? tex.plastic.normalMap : null;
+    var pRough = (!_ckFast && tex && tex.plastic) ? tex.plastic.roughnessMap : null;
+    var mNorm = (!_ckFast && tex && tex.metal) ? tex.metal.normalMap : null;
+    var mRough = (!_ckFast && tex && tex.metal) ? tex.metal.roughnessMap : null;
+    var fNorm = (!_ckFast && tex && tex.fabricNormal) ? tex.fabricNormal : null;
+    var flakeNorm = (!_ckFast && tex && tex.paintFlakeNormal) ? tex.paintFlakeNormal : null;
+
     // === PBR Interior Materials ===
-    var dashMat = new THREE.MeshStandardMaterial({ color: 0x201e1d, roughness: 0.84, metalness: 0.04 });
-    var dashTrimMat = new THREE.MeshStandardMaterial({ color: 0x2f2b29, roughness: 0.62, metalness: 0.14 });
-    var pillarMat = new THREE.MeshStandardMaterial({ color: 0x161413, roughness: 0.86, metalness: 0.05 });
-    var rubberMat = new THREE.MeshStandardMaterial({ color: 0x18181b, roughness: 0.78, metalness: 0.08 });
-    var chromeMat = new THREE.MeshStandardMaterial({ color: 0xd4d4d8, roughness: 0.24, metalness: 0.88 });
-    var hoodMat = new THREE.MeshStandardMaterial({ color: 0x5E1418, roughness: 0.28, metalness: 0.56 });
-    var hornPadMat = new THREE.MeshStandardMaterial({ color: 0x272322, roughness: 0.68, metalness: 0.10 });
+    var dashMat = new THREE.MeshStandardMaterial({
+      color: 0x201e1d,
+      normalMap: pNorm,
+      normalScale: new THREE.Vector2(0.55, 0.55),
+      roughnessMap: pRough,
+      roughness: pRough ? 1.0 : 0.84,
+      metalness: 0.04,
+    });
+    var dashTrimMat = new THREE.MeshStandardMaterial({
+      color: 0x2f2b29,
+      normalMap: pNorm,
+      normalScale: new THREE.Vector2(0.38, 0.38),
+      roughnessMap: pRough,
+      roughness: pRough ? 0.85 : 0.62,
+      metalness: 0.16,
+    });
+    var pillarMat = new THREE.MeshStandardMaterial({
+      color: 0x161413,
+      normalMap: fNorm,
+      normalScale: new THREE.Vector2(0.35, 0.35),
+      roughness: 0.88,
+      metalness: 0.04,
+    });
+    var rubberMat = new THREE.MeshStandardMaterial({
+      color: 0x18181b,
+      normalMap: pNorm,
+      normalScale: new THREE.Vector2(0.65, 0.65),
+      roughness: 0.82,
+      metalness: 0.06,
+    });
+    var chromeMat = new THREE.MeshStandardMaterial({
+      color: 0xe2e6ec,
+      normalMap: mNorm,
+      normalScale: new THREE.Vector2(0.25, 0.25),
+      roughnessMap: mRough,
+      roughness: mRough ? 0.60 : 0.16,
+      metalness: 0.96,
+      envMapIntensity: 1.6,
+    });
+    var hoodMat = _ckFast
+      ? new THREE.MeshStandardMaterial({ color: 0x6b141a, roughness: 0.20, metalness: 0.68, envMapIntensity: 1.25 })
+      : new THREE.MeshPhysicalMaterial({
+          color: 0x6b141a,
+          roughness: 0.20,
+          metalness: 0.78,
+          clearcoat: 1.0,
+          clearcoatRoughness: 0.045,
+          iridescence: 0.20,
+          iridescenceIOR: 1.38,
+          iridescenceThicknessRange: [180, 380],
+          normalMap: flakeNorm,
+          normalScale: new THREE.Vector2(0.08, 0.08),
+          envMapIntensity: 1.65,
+        });
+    var hornPadMat = new THREE.MeshStandardMaterial({
+      color: 0x272322,
+      normalMap: pNorm,
+      normalScale: new THREE.Vector2(0.50, 0.50),
+      roughnessMap: pRough,
+      roughness: pRough ? 0.95 : 0.68,
+      metalness: 0.08,
+    });
     var hazardMat = new THREE.MeshStandardMaterial({
-      color: 0xdc2626, emissive: 0x7f1d1d, emissiveIntensity: 0.6, roughness: 0.38,
+      color: 0xdc2626, emissive: 0xef4444, emissiveIntensity: 1.2, roughness: 0.30, metalness: 0.12,
     });
-    var shirtMat = new THREE.MeshStandardMaterial({ color: 0x5c646d, roughness: 0.84, metalness: 0.02 });
-    var skinMat = new THREE.MeshStandardMaterial({ color: 0xc28e6b, roughness: 0.58, metalness: 0.02 });
-    var emblemMat = new THREE.MeshStandardMaterial({ color: 0xf5b922, roughness: 0.34, metalness: 0.68 });
-    var mirrorMat = new THREE.MeshStandardMaterial({ color: 0x94a3b8, roughness: 0.08, metalness: 0.92 });
-    var radioGlowMat = new THREE.MeshBasicMaterial({ color: 0xf59e0b });
-    var glassEdgeMat = new THREE.MeshStandardMaterial({
-      color: 0xdbeafe, roughness: 0.12, metalness: 0.15, transparent: true, opacity: 0.07, depthWrite: false,
+    var shirtMat = new THREE.MeshStandardMaterial({
+      color: 0x5c646d,
+      normalMap: fNorm,
+      normalScale: new THREE.Vector2(0.65, 0.65),
+      roughness: 0.90,
+      metalness: 0.0,
     });
+    var skinMat = new THREE.MeshStandardMaterial({ color: 0xc28e6b, roughness: 0.56, metalness: 0.02 });
+    var emblemMat = new THREE.MeshStandardMaterial({
+      color: 0xf5b922,
+      normalMap: mNorm,
+      normalScale: new THREE.Vector2(0.22, 0.22),
+      roughness: 0.22,
+      metalness: 0.92,
+      envMapIntensity: 1.5,
+    });
+    var mirrorMat = new THREE.MeshStandardMaterial({
+      color: 0xcbd5e1, roughness: 0.03, metalness: 1.0, envMapIntensity: 1.85,
+    });
+    var radioGlowMat = new THREE.MeshStandardMaterial({
+      color: 0xf59e0b, emissive: 0xf59e0b, emissiveIntensity: 1.25, roughness: 0.25,
+    });
+    var glassEdgeMat = _ckFast
+      ? new THREE.MeshStandardMaterial({
+          color: 0xdbeafe, roughness: 0.08, metalness: 0.18, transparent: true, opacity: 0.07, depthWrite: false,
+        })
+      : new THREE.MeshPhysicalMaterial({
+          color: 0xdbeafe, roughness: 0.04, metalness: 0.12, clearcoat: 1.0, ior: 1.52,
+          transparent: true, opacity: 0.08, depthWrite: false, envMapIntensity: 1.65,
+        });
 
     // Subtle cockpit fill light so gauges & hands read nicely at night without washing the street
     var dashLight = new THREE.PointLight(0xffcf88, 0.35, 2.2, 2);
@@ -535,8 +621,12 @@
         if (info.musicPlaying) {
           var beat = 0.5 + 0.5 * Math.sin(performance.now() * 0.012);
           radioGlowMat.color.setHSL(0.08 + beat * 0.05, 0.95, 0.48 + beat * 0.2);
+          radioGlowMat.emissive.copy(radioGlowMat.color);
+          radioGlowMat.emissiveIntensity = 1.25 + beat * 1.15;
         } else {
           radioGlowMat.color.setHex(nf > 0.4 ? 0xb45309 : 0x57534e);
+          radioGlowMat.emissive.setHex(nf > 0.4 ? 0xd97706 : 0x292524);
+          radioGlowMat.emissiveIntensity = 0.35 + nf * 1.05;
         }
 
         // Update live gauges texture

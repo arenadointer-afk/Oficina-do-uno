@@ -416,7 +416,7 @@
         if (envTarget) envTarget.dispose();
         envTarget = nextEnv;
         scene.environment = envTarget.texture;
-        if ('environmentIntensity' in scene) scene.environmentIntensity = 1.08;
+        if ('environmentIntensity' in scene) scene.environmentIntensity = 1.18;
         lastEnvHour = timeHours;
         lastEnvWet = wetness;
         lastEnvAt = nowMs;
@@ -473,12 +473,12 @@
       map: tex.asphalt.map,
       roughnessMap: tex.asphalt.roughnessMap,
       normalMap: tex.asphalt.normalMap || null,
-      normalScale: new THREE.Vector2(0.88, 0.88),
+      normalScale: new THREE.Vector2(1.05, 1.05),
       bumpMap: tex.asphalt.normalMap ? null : (tex.asphalt.bumpMap || null),
       bumpScale: 0.045,
       roughness: 1.0,
       metalness: 0.06,
-      envMapIntensity: _wFast ? 0.82 : 1.15,
+      envMapIntensity: _wFast ? 0.90 : 1.25,
     });
 
     // === 2B. Mirrored Reflective Wet Road GLSL Shader + Rain Streaks ===
@@ -671,21 +671,31 @@
     var concreteMat = new THREE.MeshStandardMaterial({
       map: tex.concrete.map,
       roughnessMap: _wFast ? null : tex.concrete.roughnessMap,
-      bumpMap: _wFast ? null : (tex.concrete.bumpMap || null),
+      normalMap: _wFast ? null : (tex.concrete.normalMap || null),
+      normalScale: new THREE.Vector2(0.85, 0.85),
+      bumpMap: (_wFast || tex.concrete.normalMap) ? null : (tex.concrete.bumpMap || null),
       bumpScale: 0.04,
       roughness: _wFast ? 0.9 : 1.0,
       metalness: 0.02,
-      envMapIntensity: _wFast ? 0.55 : 0.72,
+      envMapIntensity: _wFast ? 0.60 : 0.82,
     });
     tex.concrete.map.repeat.set(5, 3);
     tex.concrete.roughnessMap.repeat.set(5, 3);
+    if (tex.concrete.normalMap) tex.concrete.normalMap.repeat.set(5, 3);
     if (tex.concrete.bumpMap) tex.concrete.bumpMap.repeat.set(5, 3);
 
     var shopFloorMat = new THREE.MeshStandardMaterial({
-      map: tex.shopFloor.map, roughnessMap: _wFast ? null : tex.shopFloor.roughnessMap, roughness: _wFast ? 0.86 : 1.0, metalness: 0.06,
+      map: tex.shopFloor.map,
+      roughnessMap: _wFast ? null : tex.shopFloor.roughnessMap,
+      normalMap: _wFast ? null : (tex.shopFloor.normalMap || null),
+      normalScale: new THREE.Vector2(0.92, 0.92),
+      roughness: _wFast ? 0.84 : 1.0,
+      metalness: 0.08,
+      envMapIntensity: _wFast ? 0.65 : 0.95,
     });
     tex.shopFloor.map.repeat.set(3, 3);
     tex.shopFloor.roughnessMap.repeat.set(3, 3);
+    if (tex.shopFloor.normalMap) tex.shopFloor.normalMap.repeat.set(3, 3);
 
     var grassMat = new THREE.MeshStandardMaterial({
       map: tex.grass,
@@ -848,12 +858,46 @@
     scene.add(oceanMesh);
 
     // === 2D. Golden Sandy Beaches, Palms, Umbrellas, Beach Balls & Grand Coastal Bridge ===
-    var sandMat = new THREE.MeshStandardMaterial({ color: 0xdfc082, roughness: 0.95, metalness: 0.0 });
-    var palmLeafMat = new THREE.MeshStandardMaterial({ color: 0x3b7a37, roughness: 0.82, side: THREE.DoubleSide });
-    var palmTrunkMat = new THREE.MeshStandardMaterial({ color: 0x7c5c3e, roughness: 0.92 });
-    var bridgeConcreteMat = new THREE.MeshStandardMaterial({ color: 0x9ca3af, roughness: 0.88 });
-    var bridgeSteelMat = new THREE.MeshStandardMaterial({ color: 0xb91c1c, roughness: 0.45, metalness: 0.42 });
-    var bridgeRailMat = new THREE.MeshStandardMaterial({ color: 0xe5e7eb, roughness: 0.45, metalness: 0.55 });
+    var sandMat = new THREE.MeshStandardMaterial({
+      color: 0xdfc082,
+      bumpMap: _wFast ? null : (tex.grassBump || null),
+      bumpScale: 0.03,
+      roughness: 0.96,
+      metalness: 0.0,
+    });
+    var palmLeafMat = new THREE.MeshStandardMaterial({ color: 0x3b7a37, roughness: 0.78, metalness: 0.02, side: THREE.DoubleSide });
+    var palmTrunkMat = new THREE.MeshStandardMaterial({
+      color: 0x7c5c3e,
+      normalMap: _wFast ? null : (tex.bark ? tex.bark.normalMap : null),
+      roughnessMap: _wFast ? null : (tex.bark ? tex.bark.roughnessMap : null),
+      normalScale: new THREE.Vector2(1.0, 1.0),
+      roughness: 1.0,
+    });
+    var bridgeConcreteMat = new THREE.MeshStandardMaterial({
+      color: 0x9ca3af,
+      normalMap: _wFast ? null : (tex.concrete.normalMap || null),
+      roughnessMap: _wFast ? null : (tex.concrete.roughnessMap || null),
+      normalScale: new THREE.Vector2(0.75, 0.75),
+      roughness: _wFast ? 0.88 : 1.0,
+      metalness: 0.04,
+    });
+    var bridgeSteelMat = new THREE.MeshStandardMaterial({
+      color: 0xb91c1c,
+      normalMap: _wFast ? null : (tex.metal ? tex.metal.normalMap : null),
+      roughnessMap: _wFast ? null : (tex.metal ? tex.metal.roughnessMap : null),
+      normalScale: new THREE.Vector2(0.45, 0.45),
+      roughness: _wFast ? 0.40 : 1.0,
+      metalness: 0.68,
+      envMapIntensity: 1.25,
+    });
+    var bridgeRailMat = new THREE.MeshStandardMaterial({
+      color: 0xe5e7eb,
+      normalMap: _wFast ? null : (tex.metal ? tex.metal.normalMap : null),
+      roughnessMap: _wFast ? null : (tex.metal ? tex.metal.roughnessMap : null),
+      roughness: _wFast ? 0.34 : 1.0,
+      metalness: 0.82,
+      envMapIntensity: 1.35,
+    });
     var bridgeCableMat = new THREE.LineBasicMaterial({ color: 0xd1d5db });
     var coastalGroup = new THREE.Group();
     scene.add(coastalGroup);
@@ -1059,65 +1103,202 @@
 
     var yellowLineMat = new THREE.MeshBasicMaterial({ color: 0xc99620 });
     var whiteLineMat = new THREE.MeshBasicMaterial({ color: 0xbec4ca });
-    var curbMat = new THREE.MeshStandardMaterial({ color: 0x74706a, roughness: 0.90 });
-    var steelMat = new THREE.MeshStandardMaterial({ color: 0x2a2f36, roughness: 0.48, metalness: 0.72 });
-    var lampBulbMat = new THREE.MeshBasicMaterial({ color: 0xffe49a });
+    var curbMat = new THREE.MeshStandardMaterial({
+      color: 0x74706a,
+      normalMap: _wFast ? null : (tex.concrete.normalMap || null),
+      roughnessMap: _wFast ? null : (tex.concrete.roughnessMap || null),
+      normalScale: new THREE.Vector2(0.7, 0.7),
+      roughness: _wFast ? 0.90 : 1.0,
+      metalness: 0.02,
+    });
+    var steelMat = new THREE.MeshStandardMaterial({
+      color: 0x2a2f36,
+      normalMap: _wFast ? null : (tex.metal ? tex.metal.normalMap : null),
+      roughnessMap: _wFast ? null : (tex.metal ? tex.metal.roughnessMap : null),
+      normalScale: new THREE.Vector2(0.55, 0.55),
+      roughness: _wFast ? 0.36 : 1.0,
+      metalness: 0.86,
+      envMapIntensity: 1.35,
+    });
+    var lampBulbMat = new THREE.MeshStandardMaterial({
+      color: 0xffe49a,
+      emissive: 0xffd06e,
+      emissiveIntensity: 1.4,
+      roughness: 0.15,
+    });
     var darkLampBulbMat = new THREE.MeshBasicMaterial({ color: 0x262930 });
-    var woodMat = new THREE.MeshStandardMaterial({ color: 0x5f422b, roughness: 0.82 });
+    var woodMat = new THREE.MeshStandardMaterial({
+      color: 0xc29e7e,
+      map: tex.wood ? tex.wood.map : null,
+      normalMap: _wFast ? null : (tex.wood ? tex.wood.normalMap : null),
+      roughnessMap: _wFast ? null : (tex.wood ? tex.wood.roughnessMap : null),
+      normalScale: new THREE.Vector2(0.85, 0.85),
+      roughness: _wFast ? 0.80 : 1.0,
+      metalness: 0.02,
+    });
     var roofMat = new THREE.MeshStandardMaterial({
       map: tex.roof,
       normalMap: tex.roofNormal || null,
-      normalScale: new THREE.Vector2(0.95, 0.95),
-      roughness: 0.82,
+      roughnessMap: _wFast ? null : (tex.roofRoughness || null),
+      normalScale: new THREE.Vector2(1.05, 1.05),
+      roughness: _wFast ? 0.82 : 1.0,
+      metalness: 0.02,
       side: THREE.DoubleSide,
     });
-    var plinthMat = new THREE.MeshStandardMaterial({ color: 0x4b4640, roughness: 0.94, metalness: 0.04 });
-    var trimWhiteMat = new THREE.MeshStandardMaterial({ color: 0xe6dfd3, roughness: 0.76, metalness: 0.02 });
-    var timberMat = new THREE.MeshStandardMaterial({ color: 0x7c4b27, roughness: 0.78, metalness: 0.02 });
-    var roofRidgeMat = new THREE.MeshStandardMaterial({ color: 0x6b2c1a, roughness: 0.86, metalness: 0.02 });
-    var winGlassArchMat = new THREE.MeshStandardMaterial({
-      color: 0x162433, emissive: 0xd99b42, emissiveIntensity: 0.25, roughness: 0.12, metalness: 0.55, envMapIntensity: 1.4,
+    var plinthMat = new THREE.MeshStandardMaterial({
+      color: 0x4b4640,
+      normalMap: _wFast ? null : (tex.concrete.normalMap || null),
+      roughness: 0.94,
+      metalness: 0.04,
     });
+    var trimWhiteMat = new THREE.MeshStandardMaterial({
+      color: 0xe6dfd3,
+      normalMap: _wFast ? null : (tex.wallNormal || null),
+      normalScale: new THREE.Vector2(0.28, 0.28),
+      roughness: 0.78,
+      metalness: 0.02,
+    });
+    var timberMat = new THREE.MeshStandardMaterial({
+      color: 0xc89368,
+      map: tex.wood ? tex.wood.map : null,
+      normalMap: _wFast ? null : (tex.wood ? tex.wood.normalMap : null),
+      roughnessMap: _wFast ? null : (tex.wood ? tex.wood.roughnessMap : null),
+      roughness: _wFast ? 0.76 : 1.0,
+      metalness: 0.02,
+    });
+    var roofRidgeMat = new THREE.MeshStandardMaterial({ color: 0x6b2c1a, roughness: 0.82, metalness: 0.02 });
+    var winGlassArchMat = _wFast
+      ? new THREE.MeshStandardMaterial({
+          color: 0x162433, emissive: 0xd99b42, emissiveIntensity: 0.25, roughness: 0.10, metalness: 0.65, envMapIntensity: 1.45,
+        })
+      : new THREE.MeshPhysicalMaterial({
+          color: 0x162433, emissive: 0xd99b42, emissiveIntensity: 0.22, roughness: 0.06, metalness: 0.52,
+          clearcoat: 1.0, clearcoatRoughness: 0.04, ior: 1.52, reflectivity: 0.95, envMapIntensity: 1.68,
+        });
     var planterSoilMat = new THREE.MeshStandardMaterial({ color: 0x3f2e21, roughness: 0.98 });
-    var planterLeafMat = new THREE.MeshStandardMaterial({ color: 0x2f6a31, roughness: 0.86 });
-    var wallBump = _wFast ? null : (tex.wallBump || null);
+    var planterLeafMat = new THREE.MeshStandardMaterial({ color: 0x2f6a31, roughness: 0.84 });
+    var wallNorm = _wFast ? null : (tex.wallNormal || null);
+    var wallRough = _wFast ? null : (tex.wallRoughness || null);
+    var wallBump = (_wFast || wallNorm) ? null : (tex.wallBump || null);
+    var wallNs = new THREE.Vector2(0.88, 0.88);
+    var wallOpts = function (m) {
+      return {
+        map: m,
+        normalMap: wallNorm,
+        normalScale: wallNs,
+        roughnessMap: wallRough,
+        bumpMap: wallBump,
+        bumpScale: 0.04,
+        roughness: wallRough ? 1.0 : 0.90,
+        metalness: 0.02,
+      };
+    };
     var wallMats = [
-      new THREE.MeshStandardMaterial({ map: tex.wallBeige, bumpMap: wallBump, bumpScale: 0.04, roughness: 0.90 }),
-      new THREE.MeshStandardMaterial({ map: tex.wallWarm, bumpMap: wallBump, bumpScale: 0.04, roughness: 0.90 }),
-      new THREE.MeshStandardMaterial({ map: tex.wallBlueGrey, bumpMap: wallBump, bumpScale: 0.04, roughness: 0.88 }),
-      new THREE.MeshStandardMaterial({ map: tex.wallYellow, bumpMap: wallBump, bumpScale: 0.04, roughness: 0.88 }),
-      new THREE.MeshStandardMaterial({ map: tex.wallGreen, bumpMap: wallBump, bumpScale: 0.04, roughness: 0.89 }),
-      new THREE.MeshStandardMaterial({ map: tex.wallBlue, bumpMap: wallBump, bumpScale: 0.04, roughness: 0.88 }),
-      new THREE.MeshStandardMaterial({ map: tex.wallCoral, bumpMap: wallBump, bumpScale: 0.04, roughness: 0.88 }),
-      new THREE.MeshStandardMaterial({ map: tex.wallCream, bumpMap: wallBump, bumpScale: 0.04, roughness: 0.90 }),
+      new THREE.MeshStandardMaterial(wallOpts(tex.wallBeige)),
+      new THREE.MeshStandardMaterial(wallOpts(tex.wallWarm)),
+      new THREE.MeshStandardMaterial(wallOpts(tex.wallBlueGrey)),
+      new THREE.MeshStandardMaterial(wallOpts(tex.wallYellow)),
+      new THREE.MeshStandardMaterial(wallOpts(tex.wallGreen)),
+      new THREE.MeshStandardMaterial(wallOpts(tex.wallBlue)),
+      new THREE.MeshStandardMaterial(wallOpts(tex.wallCoral)),
+      new THREE.MeshStandardMaterial(wallOpts(tex.wallCream)),
     ];
+    var tallNorm = _wFast ? null : (tex.tallNormal || null);
+    var tallRough = _wFast ? null : (tex.tallRoughness || null);
+    var tallMetal = _wFast ? null : (tex.tallMetalness || null);
+    var tallOpts = function (m, fbR, fbM) {
+      return {
+        map: m,
+        normalMap: tallNorm,
+        normalScale: new THREE.Vector2(0.75, 0.75),
+        roughnessMap: tallRough,
+        metalnessMap: tallMetal,
+        roughness: tallRough ? 1.0 : fbR,
+        metalness: tallMetal ? 0.92 : fbM,
+        envMapIntensity: _wFast ? 0.95 : 1.42,
+      };
+    };
     var tallMats = [
-      new THREE.MeshStandardMaterial({ map: tex.tallSlate, roughness: 0.72, metalness: 0.16 }),
-      new THREE.MeshStandardMaterial({ map: tex.tallSand, roughness: 0.78, metalness: 0.08 }),
-      new THREE.MeshStandardMaterial({ map: tex.tallTerra, roughness: 0.78, metalness: 0.08 }),
+      new THREE.MeshStandardMaterial(tallOpts(tex.tallSlate, 0.62, 0.25)),
+      new THREE.MeshStandardMaterial(tallOpts(tex.tallSand, 0.68, 0.16)),
+      new THREE.MeshStandardMaterial(tallOpts(tex.tallTerra, 0.68, 0.16)),
     ];
-    var winMat = new THREE.MeshStandardMaterial({
-      color: 0x1b2836, emissive: 0xd99b42, emissiveIntensity: 0.45, roughness: 0.18, metalness: 0.3,
+    var winMat = _wFast
+      ? new THREE.MeshStandardMaterial({
+          color: 0x1b2836, emissive: 0xd99b42, emissiveIntensity: 0.45, roughness: 0.14, metalness: 0.45, envMapIntensity: 1.35,
+        })
+      : new THREE.MeshPhysicalMaterial({
+          color: 0x1b2836, emissive: 0xd99b42, emissiveIntensity: 0.42, roughness: 0.06, metalness: 0.42,
+          clearcoat: 1.0, clearcoatRoughness: 0.04, ior: 1.52, envMapIntensity: 1.60,
+        });
+    var muroMat = new THREE.MeshStandardMaterial({
+      color: 0x7a6858,
+      normalMap: wallNorm,
+      normalScale: new THREE.Vector2(0.7, 0.7),
+      roughnessMap: wallRough,
+      roughness: wallRough ? 1.0 : 0.92,
+      metalness: 0.02,
     });
-    var muroMat = new THREE.MeshStandardMaterial({ color: 0x7a6858, roughness: 0.92 });
-    var canopyMat = new THREE.MeshStandardMaterial({ color: 0x192a40, roughness: 0.52, metalness: 0.3 });
-    var amberTrimMat = new THREE.MeshStandardMaterial({ color: 0xd98a12, roughness: 0.45 });
-    var pumpRedMat = new THREE.MeshStandardMaterial({ color: 0x9e1d20, roughness: 0.42, metalness: 0.25 });
-    var waterTankMat = new THREE.MeshStandardMaterial({ color: 0x2563eb, roughness: 0.45, metalness: 0.1 });
+    var canopyMat = new THREE.MeshStandardMaterial({
+      color: 0x192a40,
+      normalMap: _wFast ? null : (tex.metal ? tex.metal.normalMap : null),
+      roughnessMap: _wFast ? null : (tex.metal ? tex.metal.roughnessMap : null),
+      roughness: _wFast ? 0.44 : 1.0,
+      metalness: 0.62,
+      envMapIntensity: 1.25,
+    });
+    var amberTrimMat = new THREE.MeshStandardMaterial({
+      color: 0xd98a12,
+      roughness: 0.36,
+      metalness: 0.24,
+      envMapIntensity: 1.15,
+    });
+    var pumpRedMat = new THREE.MeshStandardMaterial({
+      color: 0x9e1d20,
+      roughness: 0.28,
+      metalness: 0.48,
+      envMapIntensity: 1.28,
+    });
+    var waterTankMat = new THREE.MeshStandardMaterial({
+      color: 0x2563eb,
+      normalMap: _wFast ? null : (tex.plastic ? tex.plastic.normalMap : null),
+      normalScale: new THREE.Vector2(0.28, 0.28),
+      roughness: 0.42,
+      metalness: 0.08,
+    });
     var wireMat = new THREE.LineBasicMaterial({ color: 0x141312, transparent: true, opacity: 0.78 });
-    var barkMat = new THREE.MeshStandardMaterial({ color: 0x4b3526, roughness: 0.94 });
+    var barkMat = new THREE.MeshStandardMaterial({
+      color: 0x4b3526,
+      normalMap: _wFast ? null : (tex.bark ? tex.bark.normalMap : null),
+      roughnessMap: _wFast ? null : (tex.bark ? tex.bark.roughnessMap : null),
+      normalScale: new THREE.Vector2(1.1, 1.1),
+      roughness: _wFast ? 0.94 : 1.0,
+    });
     var leafMat = new THREE.MeshStandardMaterial({
       map: tex.leafSpray, alphaTest: 0.42, side: THREE.DoubleSide, roughness: 0.85,
     });
-    var hazardMatShared = new THREE.MeshStandardMaterial({ map: tex.hazard, roughness: 0.62 });
-    var rampDeckMat = new THREE.MeshStandardMaterial({ color: 0x3b3e45, roughness: 0.76 });
+    var hazardMatShared = new THREE.MeshStandardMaterial({
+      map: tex.hazard,
+      roughness: 0.56,
+      metalness: 0.14,
+      normalMap: _wFast ? null : (tex.concrete.normalMap || null),
+      normalScale: new THREE.Vector2(0.35, 0.35),
+    });
+    var rampDeckMat = new THREE.MeshStandardMaterial({
+      color: 0x3b3e45,
+      normalMap: _wFast ? null : (tex.metal ? tex.metal.normalMap : null),
+      roughnessMap: _wFast ? null : (tex.metal ? tex.metal.roughnessMap : null),
+      roughness: _wFast ? 0.62 : 1.0,
+      metalness: 0.52,
+      envMapIntensity: 1.1,
+    });
     var signMatCache = {
-      mercado: new THREE.MeshStandardMaterial({ map: tex.mercadoSign, emissive: 0x222222, emissiveIntensity: 0.45 }),
-      banco: new THREE.MeshStandardMaterial({ map: tex.bancoSign, emissive: 0x222222, emissiveIntensity: 0.45 }),
-      roupas: new THREE.MeshStandardMaterial({ map: tex.roupasSign, emissive: 0x222222, emissiveIntensity: 0.45 }),
-      garagem: new THREE.MeshStandardMaterial({ map: tex.garagemSign, emissive: 0x3b1f05, emissiveIntensity: 0.45 }),
-      armas: new THREE.MeshStandardMaterial({ map: tex.armasSign, emissive: 0x450a0a, emissiveIntensity: 0.55 }),
-      posto: new THREE.MeshStandardMaterial({ map: tex.postoSign, roughness: 0.5, emissive: 0x3b2a08, emissiveIntensity: 0.4 }),
+      mercado: new THREE.MeshStandardMaterial({ map: tex.mercadoSign, emissive: 0xffffff, emissiveMap: tex.mercadoSign, emissiveIntensity: 0.85, roughness: 0.35 }),
+      banco: new THREE.MeshStandardMaterial({ map: tex.bancoSign, emissive: 0xffffff, emissiveMap: tex.bancoSign, emissiveIntensity: 0.90, roughness: 0.32 }),
+      roupas: new THREE.MeshStandardMaterial({ map: tex.roupasSign, emissive: 0xffffff, emissiveMap: tex.roupasSign, emissiveIntensity: 0.95, roughness: 0.35 }),
+      garagem: new THREE.MeshStandardMaterial({ map: tex.garagemSign, emissive: 0xffffff, emissiveMap: tex.garagemSign, emissiveIntensity: 0.85, roughness: 0.38 }),
+      armas: new THREE.MeshStandardMaterial({ map: tex.armasSign, emissive: 0xffffff, emissiveMap: tex.armasSign, emissiveIntensity: 1.05, roughness: 0.35 }),
+      posto: new THREE.MeshStandardMaterial({ map: tex.postoSign, emissive: 0xffffff, emissiveMap: tex.postoSign, emissiveIntensity: 0.95, roughness: 0.35 }),
     };
     var awningColors = [0xa83232, 0x2a6041, 0x294b7a, 0xb87314, 0x9d174d];
     var homePois = [];
@@ -1960,14 +2141,26 @@
     addMeshBox(homeGroup, 16.0, 0.28, 13.6, steelMat, 0, 5.3, -14);
     addMeshBox(homeGroup, 15.6, 0.22, 0.32, hazardMat, 0, 4.98, -7.65, false);
 
+    var shopSignMat = new THREE.MeshStandardMaterial({
+      map: tex.shopSign,
+      emissive: 0xffffff,
+      emissiveMap: tex.shopSign,
+      emissiveIntensity: 0.85,
+      roughness: 0.42,
+    });
     var shopSign = new THREE.Mesh(
       new THREE.PlaneGeometry(7.2, 1.9),
-      new THREE.MeshStandardMaterial({ map: tex.shopSign, roughness: 0.55, emissive: 0x3b2a0c, emissiveIntensity: 0.35 })
+      shopSignMat
     );
     shopSign.position.set(0, 6.28, -7.55);
     homeGroup.add(shopSign);
 
-    var bulbMat = new THREE.MeshBasicMaterial({ color: 0xffdf80 });
+    var bulbMat = new THREE.MeshStandardMaterial({
+      color: 0xfff3c4,
+      emissive: 0xffd778,
+      emissiveIntensity: 2.2,
+      roughness: 0.12,
+    });
     for (var bx = -4; bx <= 4; bx += 4) {
       addMeshBox(homeGroup, 1.6, 0.14, 0.42, steelMat, bx, 4.82, -13.5, false);
       addMeshBox(homeGroup, 1.4, 0.06, 0.30, bulbMat, bx, 4.74, -13.5, false);
@@ -3150,11 +3343,21 @@
       // Refresh HDR PMREM environment reflections only when calm and weather/hour shifts meaningfully
       refreshHdrEnv(false, curSpeed);
 
-      // Brighten warm streetlamp bulbs, windows & workshop glow at dusk/night or heavy storms!
+      // Brighten warm streetlamp bulbs, neon signs, windows & workshop glow at dusk/night or heavy storms!
       var lampBoost = Math.max(nightFactor, storminess * 0.65);
-      winMat.emissiveIntensity = 0.14 + lampBoost * 1.35;
-      winGlassArchMat.emissiveIntensity = 0.10 + lampBoost * 1.15;
-      lampBulbMat.color.setHex(lampBoost > 0.25 ? 0xffeaa8 : 0xe5dfd0);
+      winMat.emissiveIntensity = 0.16 + lampBoost * 2.15;
+      winGlassArchMat.emissiveIntensity = 0.12 + lampBoost * 1.85;
+      lampBulbMat.color.setHex(lampBoost > 0.25 ? 0xffefc0 : 0xe5dfd0);
+      lampBulbMat.emissiveIntensity = 0.35 + lampBoost * 3.15;
+      bulbMat.emissiveIntensity = 1.6 + lampBoost * 1.65;
+      var signEm = 0.42 + lampBoost * 1.45;
+      shopSignMat.emissiveIntensity = signEm;
+      signMatCache.mercado.emissiveIntensity = signEm;
+      signMatCache.banco.emissiveIntensity = signEm + 0.08;
+      signMatCache.roupas.emissiveIntensity = signEm + 0.16;
+      signMatCache.garagem.emissiveIntensity = signEm;
+      signMatCache.armas.emissiveIntensity = signEm + 0.25;
+      signMatCache.posto.emissiveIntensity = signEm + 0.12;
       shopLight1.intensity = 12 + lampBoost * 28;
       shopLight2.intensity = 7 + lampBoost * 17;
       postoLight.intensity = 12 + lampBoost * 25;

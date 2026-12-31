@@ -218,6 +218,7 @@
     const baseVal = darker ? 72 : 110;
     const tiles = 4;
 
+    const hArr = new Float32Array(s * s);
     for (let y = 0; y < s; y++) {
       const tv = ((y / s) * tiles) % 1;
       const row = Math.floor((y / s) * tiles);
@@ -242,7 +243,9 @@
         rimg.data[i + 2] = rv;
         rimg.data[i + 3] = 255;
 
-        const bv = edge < 0.020 ? 28 : Math.max(60, Math.min(255, Math.round(170 + noise * 2.2)));
+        const hVal = edge < 0.020 ? 0.10 : Math.max(0.24, Math.min(1.0, 0.66 + noise * 0.0085));
+        hArr[y * s + x] = hVal;
+        const bv = Math.round(hVal * 255);
         bimg.data[i] = bv;
         bimg.data[i + 1] = bv;
         bimg.data[i + 2] = bv;
@@ -253,10 +256,12 @@
     rctx.putImageData(rimg, 0, 0);
     bctx.putImageData(bimg, 0, 0);
 
+    const nc = makeNormalFromHeight(hArr, s, 2.3);
     return {
       map: makeTex(c, 1, 1, true, aniso),
       roughnessMap: makeTex(r, 1, 1, false, aniso),
       bumpMap: makeTex(b, 1, 1, false, aniso),
+      normalMap: makeTex(nc, 1, 1, false, aniso),
     };
   }
 
@@ -286,6 +291,9 @@
     const img = ctx.createImageData(s, s);
     const hArr = new Float32Array(s * s);
     const cols = 12, rows = 8;
+    const r = makeCanvas(s, s);
+    const rctx = r.getContext('2d');
+    const rimg = rctx.createImageData(s, s);
     for (let y = 0; y < s; y++) {
       const rv = ((y / s) * rows) % 1;
       const ri = Math.floor((y / s) * rows);
@@ -305,13 +313,22 @@
         img.data[i + 1] = Math.max(20, Math.min(130, Math.round((64 + tileVar * 0.55 + grit * 0.6) * shade)));
         img.data[i + 2] = Math.max(14, Math.min(95, Math.round((42 + tileVar * 0.35 + grit * 0.4) * shade)));
         img.data[i + 3] = 255;
+
+        // Glazed clay crests catch subtle sunset specular while mortar crevices stay matte
+        const rough = Math.max(145, Math.min(250, Math.round(230 - arch * 48 + (rv > 0.86 ? 22 : 0) + grit * 1.4)));
+        rimg.data[i] = rough;
+        rimg.data[i + 1] = rough;
+        rimg.data[i + 2] = rough;
+        rimg.data[i + 3] = 255;
       }
     }
     ctx.putImageData(img, 0, 0);
+    rctx.putImageData(rimg, 0, 0);
     const nc = makeNormalFromHeight(hArr, s, 2.8);
     return {
       map: makeTex(c, 3, 2, true, aniso),
       normalMap: makeTex(nc, 3, 2, false, aniso),
+      roughnessMap: makeTex(r, 3, 2, false, aniso),
     };
   }
 
@@ -346,6 +363,220 @@
       map: makeTex(c, 1, 1, true, aniso),
       bumpMap: makeTex(b, 1, 1, false, aniso),
     };
+  }
+
+  function makeWallPBR(aniso) {
+    const s = 256;
+    const hArr = new Float32Array(s * s);
+    const r = makeCanvas(s, s);
+    const rctx = r.getContext('2d');
+    const rimg = rctx.createImageData(s, s);
+    for (let y = 0; y < s; y++) {
+      const mortarY = (y % 24) < 3;
+      const offX = (Math.floor(y / 24) % 2) * 24;
+      for (let x = 0; x < s; x++) {
+        const mortarX = ((x + offX) % 48) < 3;
+        const isMortar = mortarX || mortarY;
+        const n = hash2(x, y, 419);
+        const macro = tileFbm(x / s, y / s, 6, 421);
+        const hVal = isMortar ? (0.14 + n * 0.12) : (0.64 + macro * 0.18 + n * 0.16);
+        hArr[y * s + x] = hVal;
+        const i = (y * s + x) * 4;
+        const rv = isMortar ? 248 : Math.round(196 + (1 - macro) * 34 + (n - 0.5) * 18);
+        rimg.data[i] = rv;
+        rimg.data[i + 1] = rv;
+        rimg.data[i + 2] = rv;
+        rimg.data[i + 3] = 255;
+      }
+    }
+    rctx.putImageData(rimg, 0, 0);
+    const nc = makeNormalFromHeight(hArr, s, 2.5);
+    return {
+      normalMap: makeTex(nc, 1, 1, false, aniso),
+      roughnessMap: makeTex(r, 1, 1, false, aniso),
+    };
+  }
+
+  function makeWoodPBR(aniso) {
+    const s = 256;
+    const c = makeCanvas(s, s);
+    const ctx = c.getContext('2d');
+    const r = makeCanvas(s, s);
+    const rctx = r.getContext('2d');
+    const img = ctx.createImageData(s, s);
+    const rimg = rctx.createImageData(s, s);
+    const hArr = new Float32Array(s * s);
+    for (let y = 0; y < s; y++) {
+      for (let x = 0; x < s; x++) {
+        const u = x / s;
+        const v = y / s;
+        const warp = tileFbm(u, v, 3, 611) * 0.18;
+        const ring = Math.sin((u * 14 + warp * 8) * Math.PI * 2) * 0.5 + 0.5;
+        const fiber = tileNoise(u, v, 48, 617);
+        const plankEdge = ((v * 4) % 1) < 0.03 ? 0.55 : 1.0;
+        const lum = Math.max(0.32, Math.min(1.0, (0.58 + ring * 0.24 + (fiber - 0.5) * 0.18) * plankEdge));
+        const i = (y * s + x) * 4;
+        img.data[i] = Math.round(146 * lum);
+        img.data[i + 1] = Math.round(98 * lum);
+        img.data[i + 2] = Math.round(62 * lum);
+        img.data[i + 3] = 255;
+
+        const hVal = plankEdge < 1 ? 0.12 : (0.52 + ring * 0.22 + (fiber - 0.5) * 0.22);
+        hArr[y * s + x] = hVal;
+        const rv = Math.max(120, Math.min(248, Math.round(212 - ring * 38 + (plankEdge < 1 ? 30 : 0))));
+        rimg.data[i] = rv;
+        rimg.data[i + 1] = rv;
+        rimg.data[i + 2] = rv;
+        rimg.data[i + 3] = 255;
+      }
+    }
+    ctx.putImageData(img, 0, 0);
+    rctx.putImageData(rimg, 0, 0);
+    const nc = makeNormalFromHeight(hArr, s, 2.0);
+    return {
+      map: makeTex(c, 2, 2, true, aniso),
+      normalMap: makeTex(nc, 2, 2, false, aniso),
+      roughnessMap: makeTex(r, 2, 2, false, aniso),
+    };
+  }
+
+  function makeBrushedMetalPBR(aniso) {
+    const s = 256;
+    const r = makeCanvas(s, s);
+    const rctx = r.getContext('2d');
+    const rimg = rctx.createImageData(s, s);
+    const hArr = new Float32Array(s * s);
+    for (let y = 0; y < s; y++) {
+      const streak = (hash2(0, y, 731) - 0.5) * 0.45 + (hash2(0, y >> 1, 733) - 0.5) * 0.25;
+      for (let x = 0; x < s; x++) {
+        const fine = (hash2(x >> 3, y, 739) - 0.5) * 0.30;
+        const hVal = Math.max(0, Math.min(1, 0.5 + streak * 0.5 + fine * 0.5));
+        hArr[y * s + x] = hVal;
+        const rv = Math.max(36, Math.min(118, Math.round(64 + (streak + fine) * 44)));
+        const i = (y * s + x) * 4;
+        rimg.data[i] = rv;
+        rimg.data[i + 1] = rv;
+        rimg.data[i + 2] = rv;
+        rimg.data[i + 3] = 255;
+      }
+    }
+    rctx.putImageData(rimg, 0, 0);
+    const nc = makeNormalFromHeight(hArr, s, 1.35);
+    return {
+      normalMap: makeTex(nc, 2, 2, false, aniso),
+      roughnessMap: makeTex(r, 2, 2, false, aniso),
+    };
+  }
+
+  function makePaintFlakeNormal(aniso) {
+    const s = 256;
+    const hArr = new Float32Array(s * s);
+    for (let y = 0; y < s; y++) {
+      for (let x = 0; x < s; x++) {
+        // Ultra-subtle metallic pearl flake + orange-peel micro-variation
+        const flake = hash2(x, y, 911);
+        const peel = tileFbm(x / s, y / s, 16, 919);
+        hArr[y * s + x] = 0.5 + (flake - 0.5) * 0.24 + (peel - 0.5) * 0.14;
+      }
+    }
+    const nc = makeNormalFromHeight(hArr, s, 0.42);
+    return makeTex(nc, 8, 8, false, aniso);
+  }
+
+  function makePlasticGrainPBR(aniso) {
+    const s = 256;
+    const r = makeCanvas(s, s);
+    const rctx = r.getContext('2d');
+    const rimg = rctx.createImageData(s, s);
+    const hArr = new Float32Array(s * s);
+    for (let y = 0; y < s; y++) {
+      for (let x = 0; x < s; x++) {
+        const g = tileNoise(x / s, y / s, 42, 821) * 0.55 + hash2(x >> 1, y >> 1, 823) * 0.45;
+        hArr[y * s + x] = g;
+        const rv = Math.max(125, Math.min(238, Math.round(166 + (1 - g) * 62)));
+        const i = (y * s + x) * 4;
+        rimg.data[i] = rv;
+        rimg.data[i + 1] = rv;
+        rimg.data[i + 2] = rv;
+        rimg.data[i + 3] = 255;
+      }
+    }
+    rctx.putImageData(rimg, 0, 0);
+    const nc = makeNormalFromHeight(hArr, s, 1.55);
+    return {
+      normalMap: makeTex(nc, 4, 4, false, aniso),
+      roughnessMap: makeTex(r, 4, 4, false, aniso),
+    };
+  }
+
+  function makeRubberTreadPBR(aniso) {
+    const s = 256;
+    const r = makeCanvas(s, s);
+    const rctx = r.getContext('2d');
+    const rimg = rctx.createImageData(s, s);
+    const hArr = new Float32Array(s * s);
+    for (let y = 0; y < s; y++) {
+      const band = (y / s) * 10;
+      const rib = (band % 1) < 0.24 ? 0.12 : 0.80;
+      for (let x = 0; x < s; x++) {
+        const chev = (((x / s) * 8 + ((y / s) * 4)) % 1) < 0.22 ? 0.18 : 0.85;
+        const hVal = Math.min(rib, chev) * (0.85 + hash2(x, y, 881) * 0.15);
+        hArr[y * s + x] = hVal;
+        const rv = Math.round(238 - hVal * 32);
+        const i = (y * s + x) * 4;
+        rimg.data[i] = rv;
+        rimg.data[i + 1] = rv;
+        rimg.data[i + 2] = rv;
+        rimg.data[i + 3] = 255;
+      }
+    }
+    rctx.putImageData(rimg, 0, 0);
+    const nc = makeNormalFromHeight(hArr, s, 2.2);
+    return {
+      normalMap: makeTex(nc, 3, 2, false, aniso),
+      roughnessMap: makeTex(r, 3, 2, false, aniso),
+    };
+  }
+
+  function makeBarkPBR(aniso) {
+    const s = 256;
+    const r = makeCanvas(s, s);
+    const rctx = r.getContext('2d');
+    const rimg = rctx.createImageData(s, s);
+    const hArr = new Float32Array(s * s);
+    for (let y = 0; y < s; y++) {
+      for (let x = 0; x < s; x++) {
+        const furrow = tileNoise(x / s, y / s, 12, 953) * 0.6 + tileNoise((x * 2) / s, y / s, 12, 967) * 0.4;
+        const ridge = Math.pow(furrow, 1.3);
+        hArr[y * s + x] = ridge;
+        const rv = Math.round(220 + (1 - ridge) * 32);
+        const i = (y * s + x) * 4;
+        rimg.data[i] = rv;
+        rimg.data[i + 1] = rv;
+        rimg.data[i + 2] = rv;
+        rimg.data[i + 3] = 255;
+      }
+    }
+    rctx.putImageData(rimg, 0, 0);
+    const nc = makeNormalFromHeight(hArr, s, 2.8);
+    return {
+      normalMap: makeTex(nc, 2, 3, false, aniso),
+      roughnessMap: makeTex(r, 2, 3, false, aniso),
+    };
+  }
+
+  function makeFabricNormal(aniso) {
+    const s = 128;
+    const hArr = new Float32Array(s * s);
+    for (let y = 0; y < s; y++) {
+      for (let x = 0; x < s; x++) {
+        const warp = Math.sin(x * Math.PI * 0.5) * 0.5 + 0.5;
+        const weft = Math.sin(y * Math.PI * 0.5) * 0.5 + 0.5;
+        hArr[y * s + x] = ((x + y) & 2) ? warp * 0.72 + weft * 0.28 : weft * 0.72 + warp * 0.28;
+      }
+    }
+    const nc = makeNormalFromHeight(hArr, s, 1.4);
+    return makeTex(nc, 6, 6, false, aniso);
   }
 
   function makeWallBump(aniso) {
@@ -552,21 +783,76 @@
     return makeTex(c, 1, 1, true, aniso);
   }
 
+  function makeTallFacadePBR(aniso) {
+    const s = 256;
+    const r = makeCanvas(s, s);
+    const rctx = r.getContext('2d');
+    const m = makeCanvas(s, s);
+    const mctx = m.getContext('2d');
+    const hArr = new Float32Array(s * s);
+    // Concrete structural spandrels: matte & non-metallic, raised relative to recessed glass
+    rctx.fillStyle = '#d4d4d4';
+    rctx.fillRect(0, 0, s, s);
+    mctx.fillStyle = '#0f0f0f';
+    mctx.fillRect(0, 0, s, s);
+    hArr.fill(0.84);
+    for (let y = 0; y < s; y += 32) {
+      for (let x = 10; x < s - 10; x += 30) {
+        // Glass window panes: mirror-smooth & semi-metallic sky reflectors!
+        rctx.fillStyle = '#181818';
+        rctx.fillRect(x, y + 8, 20, 18);
+        mctx.fillStyle = '#a8a8a8';
+        mctx.fillRect(x, y + 8, 20, 18);
+        for (let py = y + 8; py < Math.min(s, y + 26); py++) {
+          for (let px = x; px < Math.min(s, x + 20); px++) {
+            hArr[py * s + px] = 0.22;
+          }
+        }
+      }
+    }
+    const nc = makeNormalFromHeight(hArr, s, 2.2);
+    return {
+      roughnessMap: makeTex(r, 1, 1, false, aniso),
+      metalnessMap: makeTex(m, 1, 1, false, aniso),
+      normalMap: makeTex(nc, 1, 1, false, aniso),
+    };
+  }
+
   window.UnoTex = {
     createAll: function (aniso, fastMode) {
       const a = Math.min(8, aniso || 4);
       const isFast = !!fastMode;
       const grassPack = makeGrass(a);
       const roofPack = makeTileRoof(a);
+      const wallPbr = makeWallPBR(a);
+      const tallPbr = makeTallFacadePBR(a);
+      const woodPbr = makeWoodPBR(a);
+      const metalPbr = makeBrushedMetalPBR(a);
+      const plasticPbr = makePlasticGrainPBR(a);
+      const rubberPbr = makeRubberTreadPBR(a);
+      const barkPbr = makeBarkPBR(a);
       return {
         asphalt: makeAsphalt(a, isFast),
         concrete: makeConcrete(a, false, isFast),
         shopFloor: makeConcrete(a, true, isFast),
         roof: roofPack.map,
         roofNormal: roofPack.normalMap,
+        roofRoughness: roofPack.roughnessMap,
         grass: grassPack.map,
         grassBump: grassPack.bumpMap,
         wallBump: makeWallBump(a),
+        wallNormal: wallPbr.normalMap,
+        wallRoughness: wallPbr.roughnessMap,
+        tallNormal: tallPbr.normalMap,
+        tallRoughness: tallPbr.roughnessMap,
+        tallMetalness: tallPbr.metalnessMap,
+        wood: woodPbr,
+        metal: metalPbr,
+        plastic: plasticPbr,
+        rubber: rubberPbr,
+        bark: barkPbr,
+        paintFlakeNormal: makePaintFlakeNormal(a),
+        fabricNormal: makeFabricNormal(a),
         wallBeige: makeBrickWall('#8d7863', a),
         wallWarm: makeBrickWall('#8b5f4c', a),
         wallBlueGrey: makeBrickWall('#5c6770', a),

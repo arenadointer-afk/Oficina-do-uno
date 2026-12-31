@@ -59,47 +59,105 @@
     var usingGlb = false;
 
     // === PBR Materials ===
+    var paintFlake = (!isFastUno && tex && tex.paintFlakeNormal) ? tex.paintFlakeNormal : null;
+    var metalNorm = (!isFastUno && tex && tex.metal) ? tex.metal.normalMap : null;
+    var metalRough = (!isFastUno && tex && tex.metal) ? tex.metal.roughnessMap : null;
+    var plasticNorm = (!isFastUno && tex && tex.plastic) ? tex.plastic.normalMap : null;
+    var plasticRough = (!isFastUno && tex && tex.plastic) ? tex.plastic.roughnessMap : null;
+    var rubberNorm = (!isFastUno && tex && tex.rubber) ? tex.rubber.normalMap : null;
+    var rubberRough = (!isFastUno && tex && tex.rubber) ? tex.rubber.roughnessMap : null;
+
     var paintMat = isFastUno
       ? new THREE.MeshStandardMaterial({
           color: 0x6b141a,
-          metalness: 0.66,
-          roughness: 0.21,
-          envMapIntensity: 1.15,
+          metalness: 0.68,
+          roughness: 0.20,
+          envMapIntensity: 1.22,
         })
       : new THREE.MeshPhysicalMaterial({
           color: 0x6b141a,
-          metalness: 0.72,
-          roughness: 0.19,
+          metalness: 0.78,
+          roughness: 0.22,
           clearcoat: 1.0,
-          clearcoatRoughness: 0.06,
-          envMapIntensity: 1.52,
+          clearcoatRoughness: 0.045,
+          iridescence: 0.20,
+          iridescenceIOR: 1.38,
+          iridescenceThicknessRange: [180, 380],
+          normalMap: paintFlake,
+          normalScale: new THREE.Vector2(0.08, 0.08),
+          envMapIntensity: 1.65,
         });
-    var bumperMat = new THREE.MeshStandardMaterial({ color: 0x1b1d20, roughness: 0.88, metalness: 0.04 });
+    var bumperMat = new THREE.MeshStandardMaterial({
+      color: 0x1b1d20,
+      normalMap: plasticNorm,
+      normalScale: new THREE.Vector2(0.55, 0.55),
+      roughnessMap: plasticRough,
+      roughness: plasticRough ? 1.0 : 0.86,
+      metalness: 0.05,
+    });
     var darkBayMat = new THREE.MeshStandardMaterial({ color: 0x17181b, roughness: 0.90, metalness: 0.15 });
-    var trimMat = new THREE.MeshStandardMaterial({ color: 0x22252a, roughness: 0.72, metalness: 0.22 });
-    var doorCardMat = new THREE.MeshStandardMaterial({ color: 0x2d3036, roughness: 0.88, metalness: 0.05 });
-    var chromeMat = new THREE.MeshStandardMaterial({ color: 0xd0d6dc, roughness: 0.18, metalness: 0.92 });
+    var trimMat = new THREE.MeshStandardMaterial({
+      color: 0x22252a,
+      normalMap: plasticNorm,
+      normalScale: new THREE.Vector2(0.45, 0.45),
+      roughnessMap: plasticRough,
+      roughness: plasticRough ? 1.0 : 0.72,
+      metalness: 0.22,
+    });
+    var doorCardMat = new THREE.MeshStandardMaterial({
+      color: 0x2d3036,
+      normalMap: plasticNorm,
+      normalScale: new THREE.Vector2(0.40, 0.40),
+      roughness: 0.88,
+      metalness: 0.05,
+    });
+    var chromeMat = new THREE.MeshStandardMaterial({
+      color: 0xe2e6ec,
+      normalMap: metalNorm,
+      normalScale: new THREE.Vector2(0.25, 0.25),
+      roughnessMap: metalRough,
+      roughness: metalRough ? 0.55 : 0.12,
+      metalness: 0.98,
+      envMapIntensity: 1.65,
+    });
     var glassMat = isFastUno
       ? new THREE.MeshStandardMaterial({
           color: 0x141d24,
-          metalness: 0.15,
-          roughness: 0.08,
+          metalness: 0.18,
+          roughness: 0.06,
           transparent: true,
           opacity: 0.82,
-          envMapIntensity: 1.15,
+          envMapIntensity: 1.25,
         })
       : new THREE.MeshPhysicalMaterial({
           color: 0x141d24,
-          metalness: 0.10,
-          roughness: 0.05,
+          metalness: 0.08,
+          roughness: 0.04,
           clearcoat: 1.0,
-          clearcoatRoughness: 0.05,
+          clearcoatRoughness: 0.03,
+          ior: 1.52,
+          reflectivity: 0.95,
           transparent: true,
           opacity: 0.82,
-          envMapIntensity: 1.65,
+          envMapIntensity: 1.78,
         });
-    var tireMat = new THREE.MeshStandardMaterial({ color: 0x18191b, roughness: 0.92, metalness: 0.0 });
-    var rimMat = new THREE.MeshStandardMaterial({ color: 0x2a2d32, roughness: 0.35, metalness: 0.78 });
+    var tireMat = new THREE.MeshStandardMaterial({
+      color: 0x18191b,
+      normalMap: rubberNorm,
+      normalScale: new THREE.Vector2(0.9, 0.9),
+      roughnessMap: rubberRough,
+      roughness: rubberRough ? 1.0 : 0.92,
+      metalness: 0.02,
+    });
+    var rimMat = new THREE.MeshStandardMaterial({
+      color: 0xb0b6be,
+      normalMap: metalNorm,
+      normalScale: new THREE.Vector2(0.35, 0.35),
+      roughnessMap: metalRough,
+      roughness: metalRough ? 0.85 : 0.26,
+      metalness: 0.90,
+      envMapIntensity: 1.45,
+    });
     var headMatL = new THREE.MeshStandardMaterial({
       color: 0xfff4dd, emissive: 0xffd996, emissiveIntensity: 0.25, roughness: 0.15,
     });
@@ -395,6 +453,9 @@
 
           var bodyPaintRegex = /body|paint|lataria|carroceria|carpaint|shell|exterior|material\.004/i;
           var wheelRegex = /wheel|roda|pneu|tire|tyre/i;
+          var tireRegex = /pneu|tire|tyre|rubber|borracha/i;
+          var chromeRegex = /chrome|cromo|silver|metal|alloy|aro|rim|exhaust|escape|mirror|espelho/i;
+          var plasticRegex = /bumper|parachoque|plastic|trim|friso|grill|grade|dash|painel|interior/i;
           var glassRegex = /glass|vidro|windshield|material\.002/i;
           var paintedCount = 0;
 
@@ -413,39 +474,107 @@
               if (!mat) return mat;
               var mName = String(mat.name || '');
               var cName = String(child.name || '');
-              if (wheelRegex.test(mName) || wheelRegex.test(cName)) return mat;
+              var fullNm = mName + ' ' + cName;
               if (glassRegex.test(mName) || glassRegex.test(cName) || (mat.transmission && mat.transmission > 0)) {
-                var gMat = mat.clone();
-                if ('transmission' in gMat) gMat.transmission = 0;
-                gMat.transparent = true;
-                gMat.opacity = Math.min(gMat.opacity || 0.42, 0.45);
-                gMat.roughness = 0.06;
-                gMat.depthWrite = false;
-                gMat.side = THREE.DoubleSide;
-                if (typeof gMat.envMapIntensity === 'number') gMat.envMapIntensity = 1.3;
+                var gMat = isFastUno ? mat.clone() : new THREE.MeshPhysicalMaterial({
+                  color: mat.color ? mat.color.clone() : new THREE.Color(0x141d24),
+                  map: mat.map || null,
+                  clearcoat: 1.0,
+                  clearcoatRoughness: 0.03,
+                  ior: 1.52,
+                  reflectivity: 0.95,
+                  metalness: 0.12,
+                  roughness: 0.04,
+                  transparent: true,
+                  opacity: Math.min(mat.opacity || 0.42, 0.46),
+                  depthWrite: false,
+                  side: THREE.DoubleSide,
+                  envMapIntensity: 1.72,
+                });
+                if (isFastUno) {
+                  if ('transmission' in gMat) gMat.transmission = 0;
+                  gMat.transparent = true;
+                  gMat.opacity = Math.min(gMat.opacity || 0.42, 0.45);
+                  gMat.roughness = 0.05;
+                  gMat.depthWrite = false;
+                  gMat.side = THREE.DoubleSide;
+                  if (typeof gMat.envMapIntensity === 'number') gMat.envMapIntensity = 1.38;
+                }
                 return gMat;
+              }
+              if (tireRegex.test(fullNm) && mat.isMeshStandardMaterial) {
+                var tMat = mat.clone();
+                if (!tMat.normalMap && rubberNorm) {
+                  tMat.normalMap = rubberNorm;
+                  tMat.normalScale = new THREE.Vector2(0.8, 0.8);
+                }
+                if (!tMat.roughnessMap && rubberRough) {
+                  tMat.roughnessMap = rubberRough;
+                  tMat.roughness = 1.0;
+                } else {
+                  tMat.roughness = Math.max(tMat.roughness || 0.88, 0.86);
+                }
+                tMat.metalness = 0.02;
+                return tMat;
               }
               if (bodyPaintRegex.test(mName) || bodyPaintRegex.test(cName)) {
                 paintedCount++;
                 return isFastUno
                   ? new THREE.MeshStandardMaterial({
                       color: 0x6b141a,
-                      metalness: 0.66,
-                      roughness: 0.21,
+                      metalness: 0.68,
+                      roughness: 0.20,
                       normalMap: mat.normalMap || null,
                       side: THREE.DoubleSide,
-                      envMapIntensity: 1.15,
+                      envMapIntensity: 1.22,
                     })
                   : new THREE.MeshPhysicalMaterial({
                       color: 0x6b141a,
-                      metalness: 0.72,
-                      roughness: 0.19,
+                      metalness: 0.78,
+                      roughness: 0.21,
                       clearcoat: 1.0,
-                      clearcoatRoughness: 0.06,
-                      normalMap: mat.normalMap || null,
+                      clearcoatRoughness: 0.045,
+                      iridescence: 0.20,
+                      iridescenceIOR: 1.38,
+                      iridescenceThicknessRange: [180, 380],
+                      normalMap: mat.normalMap || paintFlake,
+                      normalScale: new THREE.Vector2(mat.normalMap ? 1.0 : 0.08, mat.normalMap ? 1.0 : 0.08),
                       side: THREE.DoubleSide,
-                      envMapIntensity: 1.52,
+                      envMapIntensity: 1.65,
                     });
+              }
+              if (wheelRegex.test(fullNm)) return mat;
+              if (chromeRegex.test(fullNm) && mat.isMeshStandardMaterial) {
+                var cMat = mat.clone();
+                cMat.metalness = Math.max(cMat.metalness || 0, 0.92);
+                if (!cMat.normalMap && metalNorm) {
+                  cMat.normalMap = metalNorm;
+                  cMat.normalScale = new THREE.Vector2(0.28, 0.28);
+                }
+                if (!cMat.roughnessMap && metalRough) {
+                  cMat.roughnessMap = metalRough;
+                  cMat.roughness = 0.72;
+                } else {
+                  cMat.roughness = Math.min(cMat.roughness || 0.22, 0.20);
+                }
+                cMat.envMapIntensity = 1.55;
+                return cMat;
+              }
+              if (plasticRegex.test(fullNm) && mat.isMeshStandardMaterial) {
+                var pMat = mat.clone();
+                if (!pMat.normalMap && plasticNorm) {
+                  pMat.normalMap = plasticNorm;
+                  pMat.normalScale = new THREE.Vector2(0.45, 0.45);
+                }
+                if (!pMat.roughnessMap && plasticRough) {
+                  pMat.roughnessMap = plasticRough;
+                  pMat.roughness = 1.0;
+                }
+                pMat.metalness = Math.min(pMat.metalness || 0.08, 0.14);
+                return pMat;
+              }
+              if (mat.isMeshStandardMaterial && typeof mat.envMapIntensity === 'number') {
+                mat.envMapIntensity = Math.max(mat.envMapIntensity, 1.15);
               }
               return mat;
             });
@@ -1096,13 +1225,13 @@
         var lOn = st.lightsOn && !st.hlBrokenL;
         var rOn = st.lightsOn && !st.hlBrokenR;
         var nf = typeof st.nightFactor === 'number' ? st.nightFactor : 0.35;
-        headMatL.emissiveIntensity = lOn ? (2.1 + nf * 1.55) : (st.hlBrokenL ? 0.0 : 0.12);
+        headMatL.emissiveIntensity = lOn ? (2.8 + nf * 2.4) : (st.hlBrokenL ? 0.0 : 0.14);
         headMatL.color.setHex(st.hlBrokenL ? 0x26292e : 0xfff4dd);
-        headMatR.emissiveIntensity = rOn ? (2.1 + nf * 1.55) : (st.hlBrokenR ? 0.0 : 0.12);
+        headMatR.emissiveIntensity = rOn ? (2.8 + nf * 2.4) : (st.hlBrokenR ? 0.0 : 0.14);
         headMatR.color.setHex(st.hlBrokenR ? 0x26292e : 0xfff4dd);
-        tailRedMat.emissiveIntensity = st.tlBroken ? 0.0 : (brk ? 2.35 : (st.lightsOn ? (0.55 + nf * 0.55) : 0.15));
+        tailRedMat.emissiveIntensity = st.tlBroken ? 0.0 : (brk ? 3.4 : (st.lightsOn ? (0.85 + nf * 0.90) : 0.18));
         tailRedMat.color.setHex(st.tlBroken ? 0x1e1d1f : 0x7f1d1d);
-        revMat.emissiveIntensity = st.reversing ? 1.85 : 0.0;
+        revMat.emissiveIntensity = st.reversing ? 2.6 : 0.0;
         beamMat.opacity = (lOn || rOn) ? (0.025 + nf * 0.095) : 0.0;
         var spotPow = isLite ? 0 : (7 + nf * 18);
         spots[0].intensity = lOn ? spotPow : 0;

@@ -290,13 +290,33 @@
     var rig = new THREE.Group();
     root.add(rig);
 
-    var overallMat = new THREE.MeshStandardMaterial({ color: 0x20354f, roughness: 0.85, metalness: 0.04 });
-    var shirtMat = new THREE.MeshStandardMaterial({ color: 0x5c646d, roughness: 0.88, metalness: 0.0 });
-    var skinMat = new THREE.MeshStandardMaterial({ color: 0xc28e6b, roughness: 0.62, metalness: 0.0 });
-    var bootMat = new THREE.MeshStandardMaterial({ color: 0x1b1917, roughness: 0.52, metalness: 0.06 });
-    var beltMat = new THREE.MeshStandardMaterial({ color: 0x3b281c, roughness: 0.72, metalness: 0.1 });
-    var capMat = new THREE.MeshStandardMaterial({ color: 0x7c1c22, roughness: 0.75, metalness: 0.05 });
-    var gloveMat = new THREE.MeshStandardMaterial({ color: 0x26292e, roughness: 0.78 });
+    var _mcPerf = window.__UNO_PERF || {};
+    var _mcFast = !!(_mcPerf.isMobile || _mcPerf.isSoftwareGl);
+    var _mcFab = (!_mcFast && tex && tex.fabricNormal) ? tex.fabricNormal : null;
+    var _mcPlast = (!_mcFast && tex && tex.plastic) ? tex.plastic.normalMap : null;
+    var _mcMetalN = (!_mcFast && tex && tex.metal) ? tex.metal.normalMap : null;
+    var _mcMetalR = (!_mcFast && tex && tex.metal) ? tex.metal.roughnessMap : null;
+    var _mcWood = (!_mcFast && tex && tex.wood) ? tex.wood : null;
+
+    var overallMat = new THREE.MeshStandardMaterial({
+      color: 0x20354f, normalMap: _mcFab, normalScale: new THREE.Vector2(0.7, 0.7), roughness: 0.90, metalness: 0.02,
+    });
+    var shirtMat = new THREE.MeshStandardMaterial({
+      color: 0x5c646d, normalMap: _mcFab, normalScale: new THREE.Vector2(0.6, 0.6), roughness: 0.92, metalness: 0.0,
+    });
+    var skinMat = new THREE.MeshStandardMaterial({ color: 0xc28e6b, roughness: 0.58, metalness: 0.0 });
+    var bootMat = new THREE.MeshStandardMaterial({
+      color: 0x1b1917, normalMap: _mcPlast, normalScale: new THREE.Vector2(0.5, 0.5), roughness: 0.44, metalness: 0.08,
+    });
+    var beltMat = new THREE.MeshStandardMaterial({
+      color: 0x3b281c, normalMap: _mcPlast, normalScale: new THREE.Vector2(0.4, 0.4), roughness: 0.58, metalness: 0.12,
+    });
+    var capMat = new THREE.MeshStandardMaterial({
+      color: 0x7c1c22, normalMap: _mcFab, normalScale: new THREE.Vector2(0.65, 0.65), roughness: 0.86, metalness: 0.02,
+    });
+    var gloveMat = new THREE.MeshStandardMaterial({
+      color: 0x26292e, normalMap: _mcPlast, normalScale: new THREE.Vector2(0.45, 0.45), roughness: 0.78,
+    });
 
     var body = new THREE.Group();
     body.position.y = 0.90;
@@ -391,10 +411,39 @@
     // Composite 3D equipped weapons (Pistola, Doze/Shotgun, SMG) — grip centered at (0,0,0) right inside palm!
     var weaponMount = new THREE.Group();
     weaponMount.visible = false;
-    var gunSteel = new THREE.MeshStandardMaterial({ color: 0x262d36, roughness: 0.28, metalness: 0.88 });
-    var gunChrome = new THREE.MeshStandardMaterial({ color: 0x9ca3af, roughness: 0.22, metalness: 0.92 });
-    var gunDark = new THREE.MeshStandardMaterial({ color: 0x111418, roughness: 0.58, metalness: 0.35 });
-    var gunWood = new THREE.MeshStandardMaterial({ color: 0x6b3e22, roughness: 0.68, metalness: 0.06 });
+    var gunSteel = new THREE.MeshStandardMaterial({
+      color: 0x262d36,
+      normalMap: _mcMetalN,
+      normalScale: new THREE.Vector2(0.35, 0.35),
+      roughnessMap: _mcMetalR,
+      roughness: _mcMetalR ? 0.78 : 0.24,
+      metalness: 0.94,
+      envMapIntensity: 1.55,
+    });
+    var gunChrome = new THREE.MeshStandardMaterial({
+      color: 0xd1d5db,
+      normalMap: _mcMetalN,
+      normalScale: new THREE.Vector2(0.25, 0.25),
+      roughnessMap: _mcMetalR,
+      roughness: _mcMetalR ? 0.52 : 0.14,
+      metalness: 0.98,
+      envMapIntensity: 1.65,
+    });
+    var gunDark = new THREE.MeshStandardMaterial({
+      color: 0x111418,
+      normalMap: _mcPlast,
+      normalScale: new THREE.Vector2(0.5, 0.5),
+      roughness: 0.56,
+      metalness: 0.28,
+    });
+    var gunWood = new THREE.MeshStandardMaterial({
+      color: _mcWood ? 0xa67652 : 0x6b3e22,
+      map: _mcWood ? _mcWood.map : null,
+      normalMap: _mcWood ? _mcWood.normalMap : null,
+      roughnessMap: _mcWood ? _mcWood.roughnessMap : null,
+      roughness: _mcWood ? 1.0 : 0.68,
+      metalness: 0.04,
+    });
 
     // Pistola 9mm (slide serrations, ejection port, sights, trigger guard, angled grip centered at 0,0,0)
     var gPistol = new THREE.Group();

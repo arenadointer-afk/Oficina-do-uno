@@ -70,7 +70,7 @@
   var camera = new THREE.PerspectiveCamera(60, window.innerWidth / window.innerHeight, 0.2, isMobile ? 185 : 265);
 
   // Build Textures, FX Pool, World, Living Traffic/NPCs, Fiat Uno-S & Mechanic
-  var maxAniso = (isSoftwareGl || isLowMidMobile) ? 1 : (isMobile ? 2 : Math.min(4, renderer.capabilities.getMaxAnisotropy() || 1));
+  var maxAniso = (isSoftwareGl || isLowMidMobile) ? 1 : (isMobile ? 2 : Math.min(8, renderer.capabilities.getMaxAnisotropy() || 1));
   var tex = window.UnoTex.createAll(maxAniso, isMobile || isSoftwareGl);
   var sound = window.UnoSound;
   var fx = window.createEffects(scene, tex);
@@ -80,6 +80,16 @@
   // === Lightweight HDR Post-Processing (Desktop GPU only — quarter-res bloom for smooth FPS) ===
   var composer = null;
   var bloomPass = null;
+  var motionBlurPass = null;
+  var _mbCurDir = new THREE.Vector3();
+  var _mbPrevDir = new THREE.Vector3();
+  var _mbDelta = new THREE.Vector3();
+  var _mbRight = new THREE.Vector3();
+  var _mbUp = new THREE.Vector3();
+  var _mbInit = false;
+  var _mbRadialSmooth = 0;
+  var _mbPanXSmooth = 0;
+  var _mbPanYSmooth = 0;
   if (!isMobile && !isSoftwareGl && window.EffectComposer && window.RenderPass && window.UnrealBloomPass && window.ShaderPass && window.OutputPass) {
     try {
       var cw = window.innerWidth, ch = window.innerHeight;
@@ -142,11 +152,64 @@
       composer.addPass(aoPass);
       bloomPass = new window.UnrealBloomPass(
         new THREE.Vector2(Math.max(1, Math.floor(cw / 4)), Math.max(1, Math.floor(ch / 4))),
-        0.24,
-        0.36,
-        0.92
+        0.42,
+        0.48,
+        0.78
       );
       composer.addPass(bloomPass);
+
+      // Velocity-driven Radial Speed Blur + Camera Pan Streak (crisp center focal zone, zero extra RT!)
+      var motionBlurShader = {
+        uniforms: {
+          tDiffuse: { value: null },
+          uRadial: { value: 0.0 },
+          uPan: { value: new THREE.Vector2(0.0, 0.0) },
+          uCenter: { value: new THREE.Vector2(0.5, 0.52) },
+        },
+        vertexShader: [
+          'varying vec2 vUv;',
+          'void main() {',
+          '  vUv = uv;',
+          '  gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);',
+          '}',
+        ].join('\n'),
+        fragmentShader: [
+          'uniform sampler2D tDiffuse;',
+          'uniform float uRadial;',
+          'uniform vec2 uPan;',
+          'uniform vec2 uCenter;',
+          'varying vec2 vUv;',
+          'void main() {',
+          '  vec4 base = texture2D(tDiffuse, vUv);',
+          '  vec2 toEdge = vUv - uCenter;',
+          '  float dist = length(toEdge);',
+          '  // Keep center crisp while streaking road edges & lights at speed',
+          '  float edgeMask = smoothstep(0.14, 0.72, dist);',
+          '  vec2 vel = toEdge * (uRadial * edgeMask) + uPan;',
+          '  float velLen = length(vel);',
+          '  if (velLen < 0.00045) {',
+          '    gl_FragColor = base;',
+          '    return;',
+          '  }',
+          '  // Clamp max blur streak so fast turns stay cinematic instead of smeared',
+          '  if (velLen > 0.036) vel *= (0.036 / velLen);',
+          '  float jitter = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))));',
+          '  vec3 sum = base.rgb;',
+          '  float totalW = 1.0;',
+          '  for (int i = 1; i <= 7; i++) {',
+          '    float t = ((float(i) + (jitter - 0.5) * 0.65) / 7.0) - 0.5;',
+          '    vec2 suv = clamp(vUv + vel * t, vec2(0.001), vec2(0.999));',
+          '    float w = 1.0 - abs(t) * 0.85;',
+          '    sum += texture2D(tDiffuse, suv).rgb * w;',
+          '    totalW += w;',
+          '  }',
+          '  gl_FragColor = vec4(sum / totalW, base.a);',
+          '}',
+        ].join('\n'),
+      };
+      motionBlurPass = new window.ShaderPass(motionBlurShader);
+      composer.addPass(motionBlurPass);
+
       var gradeShader = {
         uniforms: {
           tDiffuse: { value: null },
@@ -189,11 +252,12 @@
     } catch (_ppErr) {
       composer = null;
       bloomPass = null;
+      motionBlurPass = null;
     }
   }
 
   var uno = window.createUnoS(scene, tex, -0.8, -3.5, -Math.PI * 0.16);
-  var cockpit = window.createCockpit ? window.createCockpit(scene) : null;
+  var cockpit = window.createCockpit ? window.createCockpit(scene, tex) : null;
   var glbStatusEl = $('glb-status');
   var glbHideTimer = 0;
   if (glbStatusEl) {
@@ -3932,10 +3996,13 @@
       governorCooldown -= dt;
       if (governorCooldown <= 0) {
         var maxDprNow = isLowMidMobile ? 1.0 : (isMobile ? 1.15 : (liteMode ? 1.05 : Math.min(window.devicePixelRatio || 1, 1.35)));
-        if (emaFrameMs > 20 && !bloomAutoDisabled && composer && !isMobile) {
+        if (emaFrameMs > 28 && !bloomAutoDisabled && composer && !isMobile) {
           bloomAutoDisabled = true;
-          governorCooldown = 1.6;
-        } else if (emaFrameMs > 23 && dynamicDpr > minDynamicDpr + 0.02) {
+          governorCooldown = 2.0;
+        } else if (emaFrameMs < 16 && bloomAutoDisabled && composer && !isMobile) {
+          bloomAutoDisabled = false;
+          governorCooldown = 2.5;
+        } else if (emaFrameMs > 24 && dynamicDpr > minDynamicDpr + 0.02) {
           dynamicDpr = Math.max(minDynamicDpr, +(dynamicDpr - 0.12).toFixed(2));
           renderer.setPixelRatio(getTargetPixelRatio());
           if (composer) composer.setPixelRatio(renderer.getPixelRatio());
@@ -3957,6 +4024,43 @@
       var fastDriving = Math.abs(focusSpeed) > 10.0;
       var shadowStride = fastDriving ? (isMobile ? 6 : 4) : (isMobile ? 4 : 2);
       if (shadowFrameCounter % shadowStride === 0) renderer.shadowMap.needsUpdate = true;
+    }
+
+    // Dynamic HDR Bloom + Velocity/Pan Motion Blur
+    if (bloomPass) {
+      var targetBloomStr = 0.34 + nfExp * 0.28 + sunsetBoost * 1.45;
+      var targetBloomThr = 0.86 - nfExp * 0.18 - sunsetBoost * 0.45;
+      var targetBloomRad = 0.44 + nfExp * 0.16;
+      var bK = Math.min(1, dt * 3.0);
+      bloomPass.strength += (targetBloomStr - bloomPass.strength) * bK;
+      bloomPass.threshold += (targetBloomThr - bloomPass.threshold) * bK;
+      bloomPass.radius += (targetBloomRad - bloomPass.radius) * bK;
+    }
+    if (motionBlurPass) {
+      var mbDamp = 1 - Math.exp(-dt * 12.0);
+      var speedAbs = driving ? Math.abs(focusSpeed) : Math.max(0, Math.abs(focusSpeed) - 3.0);
+      var speedNorm = Math.max(0, Math.min(1, (speedAbs - 6.5) / 26.0));
+      var targetRadial = speedNorm * speedNorm * (carCamMode === 'fp' ? 0.052 : 0.044);
+      camera.getWorldDirection(_mbCurDir);
+      if (!_mbInit) {
+        _mbPrevDir.copy(_mbCurDir);
+        _mbInit = true;
+      }
+      _mbDelta.subVectors(_mbCurDir, _mbPrevDir);
+      _mbPrevDir.copy(_mbCurDir);
+      _mbRight.set(1, 0, 0).applyQuaternion(camera.quaternion);
+      _mbUp.set(0, 1, 0).applyQuaternion(camera.quaternion);
+      var invDt = dt > 0.001 ? Math.min(60, 1 / dt) : 60;
+      var rawPanX = Math.max(-0.022, Math.min(0.022, _mbDelta.dot(_mbRight) * invDt * 0.0055));
+      var rawPanY = Math.max(-0.012, Math.min(0.012, _mbDelta.dot(_mbUp) * invDt * 0.0032));
+      if (!started || playerDead) {
+        targetRadial = 0; rawPanX = 0; rawPanY = 0;
+      }
+      _mbRadialSmooth += (targetRadial - _mbRadialSmooth) * mbDamp;
+      _mbPanXSmooth += (rawPanX - _mbPanXSmooth) * mbDamp;
+      _mbPanYSmooth += (rawPanY - _mbPanYSmooth) * mbDamp;
+      motionBlurPass.uniforms.uRadial.value = _mbRadialSmooth;
+      motionBlurPass.uniforms.uPan.value.set(_mbPanXSmooth, _mbPanYSmooth);
     }
 
     var highGfx = !liteMode && !isSoftwareGl;
