@@ -9,6 +9,27 @@
     return ((n ^ (n >>> 16)) >>> 0) / 4294967296;
   }
 
+  // Value noise interpolado que repete sem emendas: u, v em [0,1), cells = células por lado
+  function tileNoise(u, v, cells, seed) {
+    const x = u * cells, y = v * cells;
+    const xi = Math.floor(x), yi = Math.floor(y);
+    let fx = x - xi, fy = y - yi;
+    fx = fx * fx * (3 - 2 * fx);
+    fy = fy * fy * (3 - 2 * fy);
+    const x0 = xi % cells, y0 = yi % cells;
+    const x1 = (x0 + 1) % cells, y1 = (y0 + 1) % cells;
+    const a = hash2(x0, y0, seed), b = hash2(x1, y0, seed);
+    const c = hash2(x0, y1, seed), d = hash2(x1, y1, seed);
+    const top = a + (b - a) * fx;
+    return top + (c + (d - c) * fx - top) * fy;
+  }
+
+  function tileFbm(u, v, cells, seed) {
+    return tileNoise(u, v, cells, seed) * 0.57
+      + tileNoise(u, v, cells * 2, seed + 1) * 0.29
+      + tileNoise(u, v, cells * 4, seed + 2) * 0.14;
+  }
+
   function makeCanvas(w, h) {
     const c = document.createElement('canvas');
     c.width = w;
@@ -52,7 +73,7 @@
         const inv = 1.0 / Math.sqrt(dx * dx + dy * dy + dz * dz);
         const i = (y * s + x) * 4;
         nimg.data[i] = Math.round((-dx * inv * 0.5 + 0.5) * 255);
-        nimg.data[i + 1] = Math.round((-dy * inv * 0.5 + 0.5) * 255);
+        nimg.data[i + 1] = Math.round((dy * inv * 0.5 + 0.5) * 255);
         nimg.data[i + 2] = Math.round((dz * inv * 0.5 + 0.5) * 255);
         nimg.data[i + 3] = 255;
       }
@@ -89,9 +110,9 @@
         // Seamless periodic macro weathering (zero tiling seams!)
         const tx = (x / s) * Math.PI * 2;
         const ty = (y / s) * Math.PI * 2;
-        const macro = Math.sin(tx * 2 + Math.cos(ty * 2)) * 0.35 + Math.cos(ty * 3 - Math.sin(tx)) * 0.35 + 0.5;
-        const puddleNoise = Math.sin(tx + 1.1) * Math.sin(ty * 2 - 0.7) * 0.5 + 0.5;
-        const dampSpot = puddleNoise > 0.76 ? Math.min(1, (puddleNoise - 0.76) / 0.16) : 0;
+        const macro = (tileFbm(x / s, y / s, 4, 301) - 0.5) * 1.8 + 0.5;
+        const puddleNoise = (tileFbm(x / s, y / s, 3, 401) - 0.5) * 1.8 + 0.5;
+        const dampSpot = puddleNoise > 0.70 ? Math.min(1, (puddleNoise - 0.70) / 0.16) : 0;
         const wear = u * (0.55 + 0.45 * Math.sin(tx * 2));
 
         // Realistic mid-dark grey asphalt (calibrated for ACESFilmic + HDR sky reflections)

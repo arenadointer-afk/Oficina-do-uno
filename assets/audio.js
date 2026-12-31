@@ -33,6 +33,30 @@
       for (var i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1;
       this.noiseBuf = buf;
 
+      // Loops longos de ruído rosa para chuva e vento (durações diferentes entre si).
+      // O fim é fundido no começo para o loop não estalar.
+      var ctx = this.ctx;
+      var pinkLoop = function (seconds, gain) {
+        var len = Math.floor(sr * seconds), fade = Math.floor(sr * 0.25);
+        var raw = new Float32Array(len + fade);
+        var b0 = 0, b1 = 0, b2 = 0;
+        for (var n = -sr; n < len + fade; n++) {
+          var w = Math.random() * 2 - 1;
+          b0 = 0.99765 * b0 + w * 0.0990460;
+          b1 = 0.96300 * b1 + w * 0.2965164;
+          b2 = 0.57000 * b2 + w * 1.0526913;
+          if (n >= 0) raw[n] = (b0 + b1 + b2 + w * 0.1848) * gain;
+        }
+        var out = ctx.createBuffer(1, len, sr);
+        var o = out.getChannelData(0);
+        o.set(raw.subarray(0, len));
+        for (var j = 0; j < fade; j++) {
+          var a = (j / fade) * Math.PI / 2;
+          o[j] = raw[j] * Math.sin(a) + raw[len + j] * Math.cos(a);
+        }
+        return out;
+      };
+
       // Characteristic Fiat Uno Fiasa 1.3 warm woody exhaust drone
       this.engFilter = this.ctx.createBiquadFilter();
       this.engFilter.type = 'bandpass';
@@ -75,7 +99,7 @@
 
       // Ambient rain bed (soft filtered noise)
       var rainSrc = this.ctx.createBufferSource();
-      rainSrc.buffer = this.noiseBuf;
+      rainSrc.buffer = pinkLoop(5.3, 0.193);
       rainSrc.loop = true;
       var rainLp = this.ctx.createBiquadFilter();
       rainLp.type = 'lowpass';
@@ -91,7 +115,7 @@
 
       // Ambient wind bed (soft sweeping filtered noise for gusts & storms)
       var windSrc = this.ctx.createBufferSource();
-      windSrc.buffer = this.noiseBuf;
+      windSrc.buffer = pinkLoop(7.9, 0.146);
       windSrc.loop = true;
       var windBp = this.ctx.createBiquadFilter();
       windBp.type = 'bandpass';

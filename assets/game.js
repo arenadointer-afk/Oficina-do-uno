@@ -87,6 +87,59 @@
       composer.setPixelRatio(renderer.getPixelRatio());
       composer.setSize(cw, ch);
       composer.addPass(new window.RenderPass(scene, camera));
+      // Oclusão de ambiente (SSAO): usa a profundidade da cena para escurecer cantos e contatos
+      composer.renderTarget1.depthTexture = new THREE.DepthTexture(1, 1);
+      composer.renderTarget2.depthTexture = new THREE.DepthTexture(1, 1);
+      composer.setSize(cw, ch);
+      var aoPass = new window.ShaderPass({
+        uniforms: {
+          tDiffuse: { value: null },
+          tDepth: { value: null },
+          uProj: { value: camera.projectionMatrix },
+          uProjInv: { value: camera.projectionMatrixInverse },
+        },
+        vertexShader: 'varying vec2 vUv; void main() { vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
+        fragmentShader: [
+          'uniform sampler2D tDiffuse;',
+          'uniform sampler2D tDepth;',
+          'uniform mat4 uProj;',
+          'uniform mat4 uProjInv;',
+          'varying vec2 vUv;',
+          'vec3 viewPos(vec2 uv) {',
+          '  vec4 p = uProjInv * vec4(vec3(uv, texture2D(tDepth, uv).x) * 2.0 - 1.0, 1.0);',
+          '  return p.xyz / p.w;',
+          '}',
+          'void main() {',
+          '  vec4 base = texture2D(tDiffuse, vUv);',
+          '  gl_FragColor = base;',
+          // P e a normal são calculados antes de qualquer return (dFdx exige fluxo uniforme)
+          '  vec3 P = viewPos(vUv);',
+          '  vec3 n = cross(dFdx(P), dFdy(P));',
+          '  if (texture2D(tDepth, vUv).x >= 0.9999) return;',
+          '  float fade = 1.0 - smoothstep(30.0, 60.0, -P.z);',
+          '  if (fade <= 0.0 || dot(n, n) <= 0.0) return;',
+          '  vec3 N = normalize(n);',
+          '  float radius = 0.7;',
+          '  vec2 reach = min(vec2(uProj[0][0], uProj[1][1]) * radius * 0.5 / -P.z, vec2(0.08));',
+          '  float angle = 6.2832 * fract(52.98 * fract(dot(gl_FragCoord.xy, vec2(0.0671, 0.0058))));',
+          '  float occ = 0.0;',
+          '  for (int i = 0; i < 16; i++) {',
+          '    float r = (float(i) + 0.5) / 16.0;',
+          '    float a = angle + float(i) * 2.39996;',
+          '    vec3 v = viewPos(vUv + vec2(cos(a), sin(a)) * r * reach) - P;',
+          '    float len = length(v) + 0.0001;',
+          '    occ += max(0.0, dot(N, v / len) - 0.12) * (1.0 - smoothstep(radius, radius * 2.0, len));',
+          '  }',
+          '  gl_FragColor.rgb = base.rgb * (1.0 - clamp(occ / 16.0 * 2.0, 0.0, 0.7) * fade);',
+          '}',
+        ].join('\n'),
+      });
+      var aoRender = aoPass.render.bind(aoPass);
+      aoPass.render = function (r, writeBuffer, readBuffer, delta, mask) {
+        aoPass.uniforms.tDepth.value = readBuffer.depthTexture;
+        aoRender(r, writeBuffer, readBuffer, delta, mask);
+      };
+      composer.addPass(aoPass);
       bloomPass = new window.UnrealBloomPass(
         new THREE.Vector2(Math.max(1, Math.floor(cw / 4)), Math.max(1, Math.floor(ch / 4))),
         0.24,
@@ -3906,7 +3959,10 @@
       if (shadowFrameCounter % shadowStride === 0) renderer.shadowMap.needsUpdate = true;
     }
 
-    if (composer && !liteMode && !isSoftwareGl && !bloomAutoDisabled) {
+    var highGfx = !liteMode && !isSoftwareGl;
+    var usePost = !!(composer && highGfx && !bloomAutoDisabled);
+    world.preRender(camera, highGfx, usePost);
+    if (usePost) {
       composer.render();
     } else {
       renderer.render(scene, camera);

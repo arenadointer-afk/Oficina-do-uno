@@ -170,12 +170,14 @@
         uMoonVis: { value: 0.0 },
         uRain: { value: 0.0 },
         uTime: { value: 0.0 },
+        uCloudSteps: { value: 0 },
       },
       vertexShader: [
         'varying vec3 vDir;',
         'void main() {',
         '  vDir = normalize(position);',
         '  gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);',
+        '  gl_Position.z = gl_Position.w * 0.999999; // o céu nunca é cortado pelo alcance da câmera',
         '}',
       ].join('\n'),
       fragmentShader: [
@@ -188,11 +190,12 @@
         'uniform float uMoonVis;',
         'uniform float uRain;',
         'uniform float uTime;',
+        'uniform int uCloudSteps;',
         'varying vec3 vDir;',
         'float hash21(vec2 p) {',
-        '  p = fract(p * vec2(127.1, 311.7));',
-        '  p += dot(p, p + 34.23);',
-        '  return fract(p.x * p.y);',
+        '  vec3 p3 = fract(vec3(p.xyx) * 0.1031);',
+        '  p3 += dot(p3, p3.yzx + 33.33);',
+        '  return fract((p3.x + p3.y) * p3.z);',
         '}',
         'float vnoise(vec2 p) {',
         '  vec2 i = floor(p);',
@@ -213,6 +216,60 @@
         '    a *= 0.49;',
         '  }',
         '  return v;',
+        '}',
+        'float hash31(vec3 p) {',
+        '  p = fract(p * 0.1031);',
+        '  p += dot(p, p.zyx + 31.32);',
+        '  return fract((p.x + p.y) * p.z);',
+        '}',
+        'float noise3(vec3 p) {',
+        '  vec3 i = floor(p), f = fract(p);',
+        '  f = f * f * (3.0 - 2.0 * f);',
+        '  return mix(',
+        '    mix(mix(hash31(i), hash31(i + vec3(1,0,0)), f.x), mix(hash31(i + vec3(0,1,0)), hash31(i + vec3(1,1,0)), f.x), f.y),',
+        '    mix(mix(hash31(i + vec3(0,0,1)), hash31(i + vec3(1,0,1)), f.x), mix(hash31(i + vec3(0,1,1)), hash31(i + vec3(1,1,1)), f.x), f.y),',
+        '    f.z);',
+        '}',
+        // Camada de nuvens entre as alturas 1.0 e 1.7 (unidades do céu)
+        'float cloudDensity(vec3 p, float cov) {',
+        '  float h = (p.y - 1.0) / 0.7;',
+        '  if (h <= 0.0 || h >= 1.0) return 0.0;',
+        '  vec3 q = p * 1.7 + vec3(uTime * 0.018, 0.0, uTime * 0.007);',
+        '  float n = noise3(q) * 0.57 + noise3(q * 2.1) * 0.29 + noise3(q * 4.3) * 0.14;',
+        '  float shape = smoothstep(0.0, 0.2, h) * (1.0 - smoothstep(0.45, 1.0, h));',
+        '  return clamp((n - cov) * 4.0, 0.0, 1.0) * shape;',
+        '}',
+        // rgb = luz acumulada (pré-multiplicada), a = opacidade
+        'vec4 marchClouds(vec3 d, vec3 sDir, vec3 lit, vec3 shade, float cov) {',
+        '  float t0 = 1.0 / (d.y + 0.08);',
+        '  float dt = (1.7 / (d.y + 0.08) - t0) / float(uCloudSteps);',
+        '  float jitter = fract(52.98 * fract(dot(gl_FragCoord.xy, vec2(0.0671, 0.0058))));',
+        '  vec4 acc = vec4(0.0);',
+        '  for (int i = 0; i < 16; i++) {',
+        '    if (i >= uCloudSteps || acc.a > 0.97) break;',
+        '    float t = t0 + dt * (float(i) + jitter);',
+        '    vec3 p = vec3(d.x * t, (d.y + 0.08) * t, d.z * t);',
+        '    float den = cloudDensity(p, cov);',
+        '    if (den < 0.01) continue;',
+        '    float occ = cloudDensity(p + sDir * 0.22, cov);',
+        '    vec3 c = mix(shade, lit, clamp(1.0 - occ * 1.3, 0.0, 1.0));',
+        '    float a = 1.0 - exp(-den * dt * 5.0);',
+        '    acc += (1.0 - acc.a) * vec4(c * a, a);',
+        '  }',
+        '  return acc;',
+        '}',
+        // Espalhamento simples: Rayleigh (azul) + Mie (névoa em volta do sol)
+        'vec3 atmosphere(vec3 d, vec3 s) {',
+        '  vec3 bR = vec3(0.058, 0.135, 0.331);',
+        '  float bM = 0.021;',
+        '  float mView = 1.0 / (max(d.y, 0.0) + 0.12);',
+        '  float mSun = 1.0 / (max(s.y, 0.0) + 0.12);',
+        '  float mu = dot(d, s);',
+        '  float pR = 0.75 * (1.0 + mu * mu);',
+        '  float pM = 0.3 / pow(1.58 - 1.52 * mu, 1.5) * 0.5;',
+        '  vec3 ext = bR + vec3(bM);',
+        '  vec3 sunLight = exp(-ext * mSun * 0.9);',
+        '  return sunLight * (bR * pR + vec3(bM * pM)) / ext * (1.0 - exp(-ext * mView)) * 1.35;',
         '}',
         'void main() {',
         '  vec3 d = normalize(vDir);',
@@ -236,11 +293,26 @@
         '  vec3 sunColor = mix(vec3(1.6, 1.42, 1.12), vec3(1.85, 0.92, 0.42), warmSunset);',
         '  col += sunColor * (mie * 0.095 + pow(sunCos, 10.0) * 0.34 + pow(sunCos, 64.0) * 0.75) * uSunVis * clearF;',
         '  col += vec3(3.4, 3.0, 2.3) * smoothstep(0.9978, 0.9993, sunCos) * uSunVis * clearF;',
+        '  // Espalhamento atmosférico por cima da paleta (só de dia e com tempo limpo)',
+        '  col = mix(col, atmosphere(d, sDir), 0.6 * uSunVis * clearF);',
         '  // Night moon aureole',
         '  float moonCos = max(0.0, dot(d, mDir));',
         '  col += vec3(0.45, 0.62, 1.0) * (pow(moonCos, 14.0) * 0.34 + pow(moonCos, 80.0) * 0.45) * uMoonVis * (1.0 - uRain * 0.55);',
         '  // Multi-layered volumetric HDR cumulus clouds with lit tops & shaded bases',
-        '  if (d.y > 0.02) {',
+        '  if (d.y > 0.02 && uCloudSteps > 0) {',
+        '    float warm = warmSunset;',
+        '    vec3 lit = mix(vec3(1.25, 1.22, 1.18), vec3(1.5, 0.85, 0.5), warm * 0.72);',
+        '    vec3 shade = mix(vec3(0.46, 0.56, 0.72), vec3(0.52, 0.36, 0.36), warm * 0.65);',
+        '    vec3 night = mix(uZenith * 1.35, vec3(0.18, 0.24, 0.38), 0.48);',
+        '    float day = clamp(uSunVis * 1.25, 0.0, 1.0);',
+        '    lit = mix(night * 1.3, lit, day);',
+        '    shade = mix(night * 0.8, shade, day);',
+        '    lit = mix(lit, uHorizon * 0.8, uRain * 0.75);',
+        '    shade = mix(shade, vec3(0.2, 0.23, 0.29), uRain * 0.75);',
+        '    vec4 cl = marchClouds(d, sDir, lit, shade, mix(0.54, 0.38, uRain));',
+        '    float fade = smoothstep(0.02, 0.2, d.y);',
+        '    col = col * (1.0 - cl.a * fade) + cl.rgb * fade;',
+        '  } else if (d.y > 0.02) {',
         '    vec2 cUv = (d.xz / (d.y + 0.16)) * 1.18 + vec2(uTime * 0.010, uTime * 0.004);',
         '    float n = fbmCloud(cUv);',
         '    float nSun = fbmCloud(cUv + sDir.xz * 0.12);',
@@ -337,7 +409,10 @@
         if (Math.abs(timeHours - lastEnvHour) < 0.55 && Math.abs(wetness - lastEnvWet) < 0.34) return;
       }
       try {
+        var steps = skyMat.uniforms.uCloudSteps.value;
+        skyMat.uniforms.uCloudSteps.value = 0;
         var nextEnv = pmremGen.fromScene(envScene, 0.03);
+        skyMat.uniforms.uCloudSteps.value = steps;
         if (envTarget) envTarget.dispose();
         envTarget = nextEnv;
         scene.environment = envTarget.texture;
@@ -367,7 +442,7 @@
       (navigator.deviceMemory && navigator.deviceMemory <= 5) ||
       (navigator.hardwareConcurrency && navigator.hardwareConcurrency <= 6)
     );
-    var shadowMapRes = _wMobile ? 512 : 1024;
+    var shadowMapRes = _wMobile ? 512 : 2048;
 
     var sun = new THREE.DirectionalLight(0xfff1d6, 2.55);
     sun.position.set(55, 42, -48);
@@ -381,6 +456,7 @@
     sun.shadow.camera.right = sd;
     sun.shadow.camera.top = sd;
     sun.shadow.camera.bottom = -sd;
+    sun.shadow.radius = 3.5; // borda suave (PCF)
     sun.shadow.bias = -0.00038;
     sun.shadow.normalBias = 0.024;
     scene.add(sun);
@@ -423,6 +499,10 @@
         uSunVis: { value: 1.0 },
         uMoonVis: { value: 0.0 },
         uNight: { value: 0.0 },
+        tRefl: { value: null },
+        uReflMatrix: { value: new THREE.Matrix4() },
+        uReflOn: { value: 0.0 },
+        uReflEncode: { value: 0.0 },
       },
       vertexShader: [
         'varying vec3 vWorld;',
@@ -442,6 +522,10 @@
         'uniform float uSunVis;',
         'uniform float uMoonVis;',
         'uniform float uNight;',
+        'uniform sampler2D tRefl;',
+        'uniform mat4 uReflMatrix;',
+        'uniform float uReflOn;',
+        'uniform float uReflEncode;',
         'varying vec3 vWorld;',
         'float hash21(vec2 p) {',
         '  p = fract(p * vec2(123.34, 456.21));',
@@ -480,6 +564,13 @@
         '  float sunRefl = pow(max(0.0, dot(R, normalize(uSunDir))), 22.0) * uSunVis;',
         '  float moonRefl = pow(max(0.0, dot(R, normalize(uMoonDir))), 18.0) * uMoonVis;',
         '  vec3 col = skyRefl * 0.92 + vec3(1.0, 0.80, 0.46) * sunRefl * 1.15 + vec3(0.75, 0.86, 1.0) * moonRefl * 1.1;',
+        '  if (uReflOn > 0.5) {',
+        '    vec4 rc = uReflMatrix * vec4(vWorld, 1.0);',
+        '    vec2 ruv = rc.xy / rc.w + N.xz * 0.12;',
+        '    vec3 real = texture2D(tRefl, ruv).rgb;',
+        '    if (uReflEncode > 0.5) real = pow(real / (1.0 + real * 0.35), vec3(0.4545));',
+        '    col = real;',
+        '  }',
         // Warm streetlamp mirrored light pools repeating along road curbs
         '  float lampWave = pow(max(0.0, cos(vWorld.x * 0.2618)), 10.0) * (0.28 + uNight * 0.95);',
         '  float curbBand = smoothstep(3.2, 6.9, min(dx, dz));',
@@ -496,6 +587,68 @@
     wetMirrorMesh.rotation.x = -Math.PI / 2;
     wetMirrorMesh.position.y = 0.009;
     scene.add(wetMirrorMesh);
+
+    // Reflexo planar: a cena é desenhada de novo, espelhada no plano da rua, em baixa resolução
+    var reflTarget = null;
+    var reflCam = new THREE.PerspectiveCamera();
+    var reflPlane = new THREE.Plane();
+    var reflClip = new THREE.Vector4(), reflQ = new THREE.Vector4();
+    var reflPos = new THREE.Vector3(), reflDir = new THREE.Vector3(), reflUp = new THREE.Vector3();
+    function renderReflection(camera) {
+      var y0 = wetMirrorMesh.position.y;
+      if (!reflTarget) {
+        reflTarget = new THREE.WebGLRenderTarget(_wMobile ? 384 : 768, _wMobile ? 192 : 384, { type: THREE.HalfFloatType });
+        wetMirrorMat.uniforms.tRefl.value = reflTarget.texture;
+      }
+      camera.updateMatrixWorld();
+      reflPos.setFromMatrixPosition(camera.matrixWorld);
+      if (reflPos.y <= y0) return false;
+      camera.getWorldDirection(reflDir);
+      reflUp.set(0, 1, 0).applyQuaternion(camera.getWorldQuaternion(reflCam.quaternion));
+      reflCam.position.set(reflPos.x, 2 * y0 - reflPos.y, reflPos.z);
+      reflCam.up.set(reflUp.x, -reflUp.y, reflUp.z);
+      reflCam.lookAt(reflPos.x + reflDir.x, 2 * y0 - reflPos.y - reflDir.y, reflPos.z + reflDir.z);
+      reflCam.far = camera.far;
+      reflCam.updateMatrixWorld();
+      reflCam.projectionMatrix.copy(camera.projectionMatrix);
+      wetMirrorMat.uniforms.uReflMatrix.value
+        .set(0.5, 0, 0, 0.5, 0, 0.5, 0, 0.5, 0, 0, 0.5, 0.5, 0, 0, 0, 1)
+        .multiply(reflCam.projectionMatrix)
+        .multiply(reflCam.matrixWorldInverse);
+
+      // Projeção oblíqua: corta tudo que está abaixo do asfalto
+      reflPlane.set(reflUp.set(0, 1, 0), -y0).applyMatrix4(reflCam.matrixWorldInverse);
+      reflClip.set(reflPlane.normal.x, reflPlane.normal.y, reflPlane.normal.z, reflPlane.constant);
+      var e = reflCam.projectionMatrix.elements;
+      reflQ.set((Math.sign(reflClip.x) + e[8]) / e[0], (Math.sign(reflClip.y) + e[9]) / e[5], -1, (1 + e[10]) / e[14]);
+      reflClip.multiplyScalar(2 / reflClip.dot(reflQ));
+      e[2] = reflClip.x; e[6] = reflClip.y; e[10] = reflClip.z + 1; e[14] = reflClip.w;
+
+      var prevTarget = renderer.getRenderTarget();
+      var prevShadow = renderer.shadowMap.needsUpdate;
+      var prevSteps = skyMat.uniforms.uCloudSteps.value;
+      renderer.shadowMap.needsUpdate = false;
+      skyMat.uniforms.uCloudSteps.value = 0;
+      wetMirrorMesh.visible = false;
+      renderer.setRenderTarget(reflTarget);
+      renderer.clear();
+      renderer.render(scene, reflCam);
+      renderer.setRenderTarget(prevTarget);
+      wetMirrorMesh.visible = true;
+      skyMat.uniforms.uCloudSteps.value = prevSteps;
+      renderer.shadowMap.needsUpdate = prevShadow;
+      return true;
+    }
+
+    // Chamada pelo game.js antes de cada quadro. high = "Gráf: Alto"; post = há pós-processamento
+    function preRender(camera, high, post) {
+      // Lua e estrelas (filhas do céu) também precisam caber no alcance da câmera
+      skyMesh.scale.setScalar(Math.min(1, camera.far * 0.9 / 280));
+      skyMat.uniforms.uCloudSteps.value = high ? (_wMobile ? 8 : 14) : 0;
+      var on = high && wetMirrorMesh.visible && renderReflection(camera);
+      wetMirrorMat.uniforms.uReflOn.value = on ? 1 : 0;
+      wetMirrorMat.uniforms.uReflEncode.value = post ? 0 : 1;
+    }
 
     // Lightweight Rain Streaks (1 draw call, fewer drops on mobile to reduce vertex uploads)
     var RAIN_COUNT = _wFast ? 64 : 180;
@@ -982,6 +1135,31 @@
     var trunkGeo = new THREE.CylinderGeometry(0.18, 0.28, 3.0, 6);
     var leafCardGeo = new THREE.PlaneGeometry(3.2, 2.8);
     var fruitGeo = new THREE.SphereGeometry(0.14, 6, 5);
+    // Os 4 planos de folhas viram uma geometria só (1 chamada de desenho por copa)
+    function makeCanopyGeo(baseY, stepY) {
+      var dummy = new THREE.Object3D();
+      var pos = [], nor = [], uv = [], idx = [];
+      for (var c = 0; c < 4; c++) {
+        dummy.position.set(0, baseY + (c % 2) * stepY, 0);
+        dummy.rotation.set(c % 2 === 0 ? 0.18 : -0.18, (c / 4) * Math.PI, 0);
+        dummy.updateMatrix();
+        var card = leafCardGeo.clone().applyMatrix4(dummy.matrix);
+        var first = pos.length / 3;
+        pos.push.apply(pos, card.attributes.position.array);
+        nor.push.apply(nor, card.attributes.normal.array);
+        uv.push.apply(uv, card.attributes.uv.array);
+        for (var i = 0; i < card.index.count; i++) idx.push(card.index.array[i] + first);
+        card.dispose();
+      }
+      var geo = new THREE.BufferGeometry();
+      geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+      geo.setAttribute('normal', new THREE.Float32BufferAttribute(nor, 3));
+      geo.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+      geo.setIndex(idx);
+      return geo;
+    }
+    var canopyGeo = makeCanopyGeo(3.2, 0.4);
+    var fruitCanopyGeo = makeCanopyGeo(2.95, 0.35);
     var fruitMats = [
       new THREE.MeshStandardMaterial({ color: 0xf97316, roughness: 0.45 }), // Laranja
       new THREE.MeshStandardMaterial({ color: 0xdc2626, roughness: 0.42 }), // Maçã
@@ -1471,14 +1649,9 @@
       tg.scale.setScalar(sc);
       var trunk = new THREE.Mesh(trunkGeo, barkMat);
       trunk.position.y = 1.5; trunk.castShadow = true; tg.add(trunk);
-      for (var c = 0; c < 4; c++) {
-        var card = new THREE.Mesh(leafCardGeo, leafMat);
-        card.position.set(0, 3.2 + (c % 2) * 0.4, 0);
-        card.rotation.y = (c / 4) * Math.PI;
-        card.rotation.x = c % 2 === 0 ? 0.18 : -0.18;
-        card.castShadow = !isMobileGpu && !isSwGpu;
-        tg.add(card);
-      }
+      var canopy = new THREE.Mesh(canopyGeo, leafMat);
+      canopy.castShadow = !isMobileGpu && !isSwGpu;
+      tg.add(canopy);
       parent.add(tg);
       var col = addColTo(colArr, tx, tz, 0.65 * sc, 0.65 * sc, 6.0);
       var pObj = {
@@ -1499,14 +1672,9 @@
       tg.scale.setScalar(sc);
       var trunk = new THREE.Mesh(trunkGeo, barkMat);
       trunk.position.y = 1.4; trunk.castShadow = true; tg.add(trunk);
-      for (var c = 0; c < 4; c++) {
-        var card = new THREE.Mesh(leafCardGeo, leafMat);
-        card.position.set(0, 2.95 + (c % 2) * 0.35, 0);
-        card.rotation.y = (c / 4) * Math.PI;
-        card.rotation.x = c % 2 === 0 ? 0.18 : -0.18;
-        card.castShadow = !isMobileGpu && !isSwGpu;
-        tg.add(card);
-      }
+      var canopy = new THREE.Mesh(fruitCanopyGeo, leafMat);
+      canopy.castShadow = !isMobileGpu && !isSwGpu;
+      tg.add(canopy);
       var fMat = fruitMats[(fruitIdx || 0) % fruitMats.length];
       var fHex = fMat.color ? fMat.color.getHex() : 0xf97316;
       var fOffsets = [
@@ -2092,32 +2260,42 @@
       var hzA = cz * CHUNK_SIZE + 2;
       var hzB = cz * CHUNK_SIZE - 30;
       var vx = cx * CHUNK_SIZE - 22;
+      // Sinalização do bloco: um InstancedMesh por formato em vez de uma malha por faixa
+      var marks = new Map();
+      function addMark(geo, mat, x, y, z) {
+        if (!marks.has(geo)) marks.set(geo, { mat: mat, pos: [] });
+        marks.get(geo).pos.push([x, y, z]);
+      }
       for (var dx = ox - 28; dx <= ox + 28; dx += 5.6) {
         if (Math.abs(dx - vx) < 8) continue;
-        var d1 = new THREE.Mesh(dashHGeo, yellowLineMat);
-        d1.rotation.x = -Math.PI / 2; d1.position.set(dx, 0.014, hzA); g.add(d1);
-        var d2 = new THREE.Mesh(dashHGeo, yellowLineMat);
-        d2.rotation.x = -Math.PI / 2; d2.position.set(dx, 0.014, hzB); g.add(d2);
+        addMark(dashHGeo, yellowLineMat, dx, 0.014, hzA);
+        addMark(dashHGeo, yellowLineMat, dx, 0.014, hzB);
       }
       for (var dz = oz - 28; dz <= oz + 28; dz += 5.6) {
         if (Math.abs(dz - hzA) < 8 || Math.abs(dz - hzB) < 8) continue;
-        var dv = new THREE.Mesh(dashVGeo, yellowLineMat);
-        dv.rotation.x = -Math.PI / 2; dv.position.set(vx, 0.014, dz); g.add(dv);
+        addMark(dashVGeo, yellowLineMat, vx, 0.014, dz);
       }
       for (var cs = -5.2; cs <= 5.2; cs += 1.3) {
-        var cwE = new THREE.Mesh(crossGeoEW, whiteLineMat);
-        cwE.rotation.x = -Math.PI / 2; cwE.position.set(vx + 8.6, 0.016, hzA + cs); g.add(cwE);
-        var cwW = new THREE.Mesh(crossGeoEW, whiteLineMat);
-        cwW.rotation.x = -Math.PI / 2; cwW.position.set(vx - 8.6, 0.016, hzA + cs); g.add(cwW);
-        var cwBE = new THREE.Mesh(crossGeoEW, whiteLineMat);
-        cwBE.rotation.x = -Math.PI / 2; cwBE.position.set(vx + 8.6, 0.016, hzB + cs); g.add(cwBE);
-        var cwBW = new THREE.Mesh(crossGeoEW, whiteLineMat);
-        cwBW.rotation.x = -Math.PI / 2; cwBW.position.set(vx - 8.6, 0.016, hzB + cs); g.add(cwBW);
-        var cwN = new THREE.Mesh(crossGeoNS, whiteLineMat);
-        cwN.rotation.x = -Math.PI / 2; cwN.position.set(vx + cs, 0.016, hzA - 8.6); g.add(cwN);
-        var cwS = new THREE.Mesh(crossGeoNS, whiteLineMat);
-        cwS.rotation.x = -Math.PI / 2; cwS.position.set(vx + cs, 0.016, hzA + 8.6); g.add(cwS);
+        addMark(crossGeoEW, whiteLineMat, vx + 8.6, 0.016, hzA + cs);
+        addMark(crossGeoEW, whiteLineMat, vx - 8.6, 0.016, hzA + cs);
+        addMark(crossGeoEW, whiteLineMat, vx + 8.6, 0.016, hzB + cs);
+        addMark(crossGeoEW, whiteLineMat, vx - 8.6, 0.016, hzB + cs);
+        addMark(crossGeoNS, whiteLineMat, vx + cs, 0.016, hzA - 8.6);
+        addMark(crossGeoNS, whiteLineMat, vx + cs, 0.016, hzA + 8.6);
       }
+
+      var markObj = new THREE.Object3D();
+      markObj.rotation.x = -Math.PI / 2;
+      marks.forEach(function (m, geo) {
+        var im = new THREE.InstancedMesh(geo, m.mat, m.pos.length);
+        for (var i = 0; i < m.pos.length; i++) {
+          markObj.position.set(m.pos[i][0], m.pos[i][1], m.pos[i][2]);
+          markObj.updateMatrix();
+          im.setMatrixAt(i, markObj.matrix);
+        }
+        g.add(im);
+        disposables.push(im);
+      });
 
       var padAx = ox;
       var padAz = cz * CHUNK_SIZE - 14;
@@ -3063,6 +3241,7 @@
       updateBirds: updateBirds,
       updatePlanes: updatePlanes,
       updateEnvironment: updateEnvironment,
+      preRender: preRender,
       isRaining: function () { return weatherState !== 'clear'; },
       getWeatherState: function () { return weatherState; },
       setWeatherState: function (st, snap) {
